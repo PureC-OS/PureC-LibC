@@ -4,7 +4,7 @@ CC := gcc
 MPFR_LIBS := -lmpfr -lgmp
 
 LIBM_SRCS := $(wildcard $(LIBC)/libm/*.c)
-LIBM_CFLAGS := -O2 -std=gnu11 -ffp-contract=off -ffreestanding -fno-builtin -fno-stack-protector -fPIC -I$(LIBC)
+LIBM_CFLAGS := -O2 -std=gnu11 -ffp-contract=off -fno-math-errno -ffreestanding -fno-builtin -fno-stack-protector -fPIC -I$(LIBC)
 TEST_CFLAGS := -O1 -std=gnu11 -Wall -Wextra -Wno-unused-parameter -fno-builtin -Iharness -Imath
 
 LIBM_OBJS := $(patsubst $(LIBC)/%.c,$(BUILD)/libc/%.o,$(LIBM_SRCS))
@@ -22,7 +22,7 @@ math-ulp: $(BUILD)/math_ulp
 
 $(BUILD)/libc/%.o: $(LIBC)/%.c
 	@mkdir -p $(dir $@)
-	$(CC) $(LIBM_CFLAGS) -c $< -o $@
+	$(CC) $(LIBM_CFLAGS) -MMD -MP -c $< -o $@
 
 $(BUILD)/libm-pc.o: $(LIBM_OBJS)
 	ld -r -o $(BUILD)/libm-raw.o $^
@@ -38,6 +38,8 @@ $(BUILD)/math_edge: $(BUILD)/edge.o $(BUILD)/funcs.o $(BUILD)/libm-pc.o
 
 $(BUILD)/math_ulp: $(BUILD)/ulp.o $(BUILD)/funcs.o $(BUILD)/libm-pc.o
 	$(CC) -o $@ $^ $(MPFR_LIBS) -lm
+
+-include $(LIBM_OBJS:.o=.d)
 
 clean:
 	rm -rf $(BUILD)

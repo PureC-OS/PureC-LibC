@@ -5,6 +5,7 @@
 # - pio2_1, pio2_2: по 33 значащих бита (n*pio2_k точно при n < 2^20),
 #   pio2_3 + pio2_3lo — остаток. Для редукции Коди-Уэйта.
 # - pio2_hi + pio2_lo: pi/2 парой double, для Пэйна-Ханека.
+# - pi_hi + pi_lo, atan_tab[j] = atan(j/64) парой (hi, lo), j = 0..64.
 # Запуск: python3 gen/gen_trig.py > trig_data.c
 import mpmath as mp
 
@@ -48,6 +49,15 @@ print(f"    .pio2_3 = {hexd(p3)},")
 print(f"    .pio2_3lo = {hexd(p3lo)},")
 print(f"    .pio2_hi = {hexd(hi)},")
 print(f"    .pio2_lo = {hexd(pio2 - hi)},")
+pih = mp.mpf(float(mp.pi))
+print(f"    .pi_hi = {hexd(pih)},")
+print(f"    .pi_lo = {hexd(mp.pi - pih)},")
+print("    .atan_tab = {")
+for j in range(65):
+    a = mp.atan(mp.mpf(j) / 64)
+    ah = mp.mpf(float(a))
+    print(f"        {{ {hexd(ah)}, {hexd(a - ah)} }},")
+print("    },")
 print("    .twoopi = {")
 for i in range(0, WORDS, 2):
     print(f"        0x{words[i]:016x}ull, 0x{words[i + 1]:016x}ull,")

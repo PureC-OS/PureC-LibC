@@ -166,6 +166,53 @@ static void measure(const struct math_fn *f, int t, long double x, long double y
     }
 }
 
+// fma отдельно: три аргумента, ответ обязан быть округлён правильно (0.5).
+// Треть точек — c почти -a*b (сокращение), треть — ответ в субнормалях.
+static void test_fma(long n)
+{
+    struct stats s = { 0 };
+    mpfr_t a, b, c;
+    mpfr_inits2(REF_PREC, a, b, c, (mpfr_ptr)0);
+    if (!pc_fma) {
+        TEST_FAIL("fma       missing");
+        return;
+    }
+    for (long k = 0; k < n; k++) {
+        double x = random_bits(T_DOUBLE), y = random_bits(T_DOUBLE), z = random_bits(T_DOUBLE);
+        switch (k % 3) {
+        case 0:
+            x = ldexp(x, -ilogb(x)) * ldexp(1.0, (int)(rng() % 200) - 100);
+            y = ldexp(y, -ilogb(y));
+            z = -(x * y) * (1.0 + ldexp((double)(rng() % 1000) - 500, -60));
+            break;
+        case 1:
+            x = ldexp(x, -ilogb(x) - 520);
+            y = ldexp(y, -ilogb(y) - 520 - (int)(rng() % 60));
+            z = ldexp(z, -ilogb(z) - 1030 - (int)(rng() % 40));
+            break;
+        }
+        mpfr_set_d(a, x, MPFR_RNDN);
+        mpfr_set_d(b, y, MPFR_RNDN);
+        mpfr_set_d(c, z, MPFR_RNDN);
+        mpfr_fma(ref, a, b, c, MPFR_RNDN);
+        double got = pc_fma(x, y, z);
+        double err = ulp_error(T_DOUBLE, got);
+        s.n++;
+        if (err > 0.5)
+            s.bad++;
+        if (err > s.max || s.n == 1) {
+            s.max = err;
+            s.wx = x;
+            s.wy = y;
+            s.wgot = got;
+        }
+    }
+    printf("%-14s %8ld %12.3g %8ld  x=%La y=%La -> %La\n", "fma", s.n, s.max, s.bad, s.wx, s.wy, s.wgot);
+    if (s.bad) test_failed++;
+    else test_passed++;
+    mpfr_clears(a, b, c, (mpfr_ptr)0);
+}
+
 int main(int argc, char **argv)
 {
     long n = getenv("MATH_N") ? atol(getenv("MATH_N")) : 20000;
@@ -211,6 +258,8 @@ int main(int argc, char **argv)
             else test_passed++;
         }
     }
+    if (!only || strcmp(only, "fma") == 0)
+        test_fma(n);
     mpfr_clears(ref, mx, my, diff, (mpfr_ptr)0);
     return test_summary("math ulp");
 }

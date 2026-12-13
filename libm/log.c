@@ -10,43 +10,6 @@
 
 #define D pcm_log_data
 
-// log1p(z) - z = -z^2/2 + z^3/3 - ... + z^8/8 (минус)
-#define C2 -0.5
-#define C3 0x1.5555555555555p-2
-#define C4 -0.25
-#define C5 0x1.999999999999ap-3
-#define C6 -0x1.5555555555555p-3
-#define C7 0x1.2492492492492p-3
-#define C8 -0.125
-
-// log1p(z) - z для |z| <= 2^-8
-static inline double log1p_tail(double z)
-{
-    double zz = z * z;
-    return zz * (C2 + z * C3 + zz * (C4 + z * C5) + zz * zz * (C6 + z * C7 + zz * C8));
-}
-
-// ln(x) как hi + *lo, без финального округления. ix — биты положительного
-// нормального x, kadj — поправка порядка (для субнормалей).
-static inline double log_core(uint64_t ix, int kadj, double *lo)
-{
-    uint64_t tmp = ix - PCM_LOG_OFF;
-    int j = (int)((tmp >> (52 - PCM_LOG_BITS)) % PCM_LOG_N);
-    double k = (double)(((int64_t)tmp >> 52) + kadj);
-    double m = asf64(ix - (tmp & 0xfff0000000000000ull));
-
-    double invc = D.tab[j].invc;
-    double p = m * invc;
-    double z1 = p - 1.0;                 // точно: p около 1
-    double z2 = two_prod_err(m, invc, p);
-    double q = log1p_tail(z1 + z2);
-
-    double hi1 = k * D.ln2hi + D.tab[j].logc_hi; // точно: оба кратны 2^-42
-    double s = hi1 + z1;
-    *lo = two_sum_err(hi1, z1, s) + z2 + (k * D.ln2lo + D.tab[j].logc_lo) + q;
-    return s;
-}
-
 // Общий вход: спецслучаи и субнормали. Возвращает 1, если *res уже ответ.
 static inline int log_special(double x, uint64_t *ix, int *kadj, double *res)
 {
@@ -80,7 +43,7 @@ double log(double x)
     double r, lo;
     if (log_special(x, &ix, &kadj, &r))
         return r;
-    double hi = log_core(ix, kadj, &lo);
+    double hi = pcm_log_core(ix, kadj, &lo);
     return hi + lo;
 }
 
@@ -92,7 +55,7 @@ static inline double log_scaled(double x, double chi, double clo)
     double r, lo;
     if (log_special(x, &ix, &kadj, &r))
         return r;
-    double s = log_core(ix, kadj, &lo);
+    double s = pcm_log_core(ix, kadj, &lo);
     double h = s + lo;
     double l = lo - (h - s);
     double p = h * chi;
@@ -133,7 +96,7 @@ double log1p(double x)
     // |x| < 2^-8: ряд прямо от x, он тут точный. Через 1 + x нельзя:
     // поправка за потерянные биты сама округляется на ~0.25 ULP.
     if (ax < 0x3f70000000000000ull)
-        return x + log1p_tail(x);
+        return x + pcm_log1p_tail(x);
 
     // 1 + x теряет младшие биты x: c — то, что потерялось, точно.
     // log1p(x) = log(u) + log(1 + c/u) ~ log(u) + c/u.
@@ -141,7 +104,7 @@ double log1p(double x)
     double c = x - (u - 1.0);
     uint64_t iu = asu64(u);
     double lo;
-    double hi = log_core(iu, 0, &lo);
+    double hi = pcm_log_core(iu, 0, &lo);
     return hi + (lo + c / u);
 }
 

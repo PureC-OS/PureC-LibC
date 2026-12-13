@@ -309,11 +309,48 @@ static void run_missing(void)
         }
 }
 
+// Тихий NaN на входе не должен поднимать FE_INVALID ни в одной функции
+// (сравнения вида x < 0 на NaN это делают, если не проверить NaN заранее).
+static void run_quiet_nan(void)
+{
+    static const char *type_name[T_COUNT] = { "", "f", "l" };
+    for (int i = 0; i < math_fn_count; i++) {
+        const struct math_fn *f = &math_fns[i];
+        for (int t = 0; t < T_COUNT; t++) {
+            void *p = f->impl[t];
+            if (!p)
+                continue;
+            for (int arg = 0; arg < f->nargs; arg++) {
+                feclearexcept(FE_ALL_EXCEPT);
+                if (t == T_DOUBLE) {
+                    volatile double a = arg == 0 ? NAN : 1.5, b = arg == 1 ? NAN : 1.5;
+                    if (f->nargs == 1) (void)((double (*)(double))p)(a);
+                    else (void)((double (*)(double, double))p)(a, b);
+                } else if (t == T_FLOAT) {
+                    volatile float a = arg == 0 ? NAN : 1.5f, b = arg == 1 ? NAN : 1.5f;
+                    if (f->nargs == 1) (void)((float (*)(float))p)(a);
+                    else (void)((float (*)(float, float))p)(a, b);
+                } else {
+                    volatile long double a = arg == 0 ? NAN : 1.5L, b = arg == 1 ? NAN : 1.5L;
+                    if (f->nargs == 1) (void)((long double (*)(long double))p)(a);
+                    else (void)((long double (*)(long double, long double))p)(a, b);
+                }
+                if (fetestexcept(FE_INVALID))
+                    TEST_FAIL("%s%s(%s) raises FE_INVALID on a quiet NaN", f->name, type_name[t],
+                              f->nargs == 1 ? "nan" : arg == 0 ? "nan, 1.5" : "1.5, nan");
+                else
+                    TEST_PASS();
+            }
+        }
+    }
+}
+
 int main(void)
 {
     run_table();
     run_misc();
     run_missing();
+    run_quiet_nan();
     if (flag_fails || errno_fails)
         printf("\n(%d failures are FE_* flags only, %d errno only)\n", flag_fails, errno_fails);
     return test_summary("math edge");

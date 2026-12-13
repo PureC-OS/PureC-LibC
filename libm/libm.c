@@ -133,11 +133,6 @@ static long double trig_reduce(long double x, int *quadrant) {
     return r;
 }
 
-double sqrt(double x) {
-    double r;
-    __asm__("sqrtsd %1, %0" : "=x"(r) : "x"(x));
-    return r;
-}
 
 static double exp_core(long double t) {
     long double n = x87_rint(t);
@@ -150,197 +145,40 @@ static double exp_core(long double t) {
 
 
 
-double atan2(double y, double x) {
-    if (is_nan(x) || is_nan(y)) return make_nan();
-    return (double)x87_atan2((long double)y, (long double)x);
-}
 
-double atan(double x) {
-    if (is_nan(x)) return x;
-    return (double)x87_atan2((long double)x, 1.0L);
-}
 
 static long double complement_root(double x) {
     long double v = x;
     return x87_sqrt((1.0L - v) * (1.0L + v));
 }
 
-double asin(double x) {
-    if (is_nan(x) || x > 1.0 || x < -1.0) return make_nan();
-    return (double)x87_atan2((long double)x, complement_root(x));
-}
 
-double acos(double x) {
-    if (is_nan(x) || x > 1.0 || x < -1.0) return make_nan();
-    return (double)x87_atan2(complement_root(x), (long double)x);
-}
 
-double sinh(double x) {
-    if (is_nan(x) || is_inf(x) || x == 0.0) return x;
-    double a = fabs(x);
-    double r;
-    if (a > 709.0) {
-        double half = exp(a / 2.0);
-        r = half * (0.5 * half);
-    } else if (a > 22.0) {
-        r = 0.5 * exp(a);
-    } else {
-        double em1 = expm1(a);
-        r = 0.5 * (em1 + em1 / (em1 + 1.0));
-    }
-    return negative_bit(x) ? -r : r;
-}
 
-double cosh(double x) {
-    if (is_nan(x)) return x;
-    double a = fabs(x);
-    if (is_inf(a)) return a;
-    if (a > 709.0) {
-        double half = exp(a / 2.0);
-        return half * (0.5 * half);
-    }
-    double e = exp(a);
-    return 0.5 * (e + 1.0 / e);
-}
 
-double tanh(double x) {
-    if (is_nan(x) || x == 0.0) return x;
-    double a = fabs(x);
-    double r;
-    if (a > 22.0) {
-        r = 1.0;
-    } else {
-        double em1 = expm1(2.0 * a);
-        r = em1 / (em1 + 2.0);
-    }
-    return negative_bit(x) ? -r : r;
-}
 
-double cbrt(double x) {
-    if (is_nan(x) || is_inf(x) || x == 0.0) return x;
-    long double a = fabs(x);
-    long double r = (long double)exp_core(x87_yl2x(a, 1.0L) / 3.0L);
-    r = r - (r * r * r - a) / (3.0L * r * r);
-    return negative_bit(x) ? -(double)r : (double)r;
-}
 
-double hypot(double x, double y) {
-    if (is_inf(x) || is_inf(y)) return make_inf(false);
-    if (is_nan(x) || is_nan(y)) return make_nan();
-    long double lx = x, ly = y;
-    return (double)x87_sqrt(lx * lx + ly * ly);
-}
 
-double copysign(double x, double y) {
-    uint64_t bits = (bits_of(x) & 0x7FFFFFFFFFFFFFFFULL) |
-                    (bits_of(y) & 0x8000000000000000ULL);
-    return from_bits(bits);
-}
 
-double scalbn(double x, int n) { return ldexp(x, n); }
 
-double rint(double x) {
-    if (is_nan(x) || is_inf(x)) return x;
-    double a = fabs(x);
-    if (a >= LIBM_TWO_52) return x;
-    double r = (double)x87_rint((long double)x);
-    return r == 0.0 ? copysign(0.0, x) : r;
-}
 
-double nearbyint(double x) { return rint(x); }
 
-double round(double x) {
-    if (is_nan(x) || is_inf(x)) return x;
-    double a = fabs(x);
-    if (a >= LIBM_TWO_52) return x;
-    double t = trunc(a);
-    if (a - t >= 0.5) t += 1.0;
-    return copysign(t, x);
-}
 
-long lround(double x) { return (long)round(x); }
-long long llround(double x) { return (long long)round(x); }
-long lrint(double x) { return (long)rint(x); }
-long long llrint(double x) { return (long long)rint(x); }
 
-double fmax(double a, double b) {
-    if (is_nan(a)) return b;
-    if (is_nan(b)) return a;
-    if (a == b) return negative_bit(a) ? b : a;
-    return a > b ? a : b;
-}
 
-double fmin(double a, double b) {
-    if (is_nan(a)) return b;
-    if (is_nan(b)) return a;
-    if (a == b) return negative_bit(a) ? a : b;
-    return a < b ? a : b;
-}
 
-double fmod(double x, double y) {
-    if (is_nan(x) || is_nan(y) || is_inf(x) || y == 0.0) return make_nan();
-    if (is_inf(y) || x == 0.0) return x;
-    long double r = x87_remainder_trunc((long double)x, (long double)y);
-    double result = (double)r;
-    return result == 0.0 ? copysign(0.0, x) : result;
-}
 
-double fdim(double a, double b) {
-    if (is_nan(a) || is_nan(b)) return make_nan();
-    return a > b ? a - b : 0.0;
-}
 
-double nan(const char *tag) {
-    (void)tag;
-    return make_nan();
-}
 
 #define FLOAT_WRAP1(name) \
     float name##f(float x) { return (float)name((double)x); }
 #define FLOAT_WRAP2(name) \
     float name##f(float x, float y) { return (float)name((double)x, (double)y); }
 
-FLOAT_WRAP1(asin)
-FLOAT_WRAP1(acos)
-FLOAT_WRAP1(atan)
-FLOAT_WRAP1(sinh)
-FLOAT_WRAP1(cosh)
-FLOAT_WRAP1(tanh)
-FLOAT_WRAP1(sqrt)
-FLOAT_WRAP1(cbrt)
-FLOAT_WRAP1(fabs)
-FLOAT_WRAP1(floor)
-FLOAT_WRAP1(ceil)
-FLOAT_WRAP1(trunc)
-FLOAT_WRAP1(round)
-FLOAT_WRAP1(rint)
-FLOAT_WRAP1(nearbyint)
-FLOAT_WRAP2(atan2)
-FLOAT_WRAP2(fmod)
-FLOAT_WRAP2(hypot)
-FLOAT_WRAP2(copysign)
-FLOAT_WRAP2(fmax)
-FLOAT_WRAP2(fmin)
-FLOAT_WRAP2(fdim)
 
-float ldexpf(float x, int n) { return (float)ldexp((double)x, n); }
-float scalbnf(float x, int n) { return (float)ldexp((double)x, n); }
 
-float frexpf(float x, int *exponent) {
-    return (float)frexp((double)x, exponent);
-}
 
-float modff(float x, float *whole) {
-    double integral;
-    double fraction = modf((double)x, &integral);
-    *whole = (float)integral;
-    return (float)fraction;
-}
 
-long lroundf(float x) { return lround((double)x); }
-long long llroundf(float x) { return llround((double)x); }
-long lrintf(float x) { return lrint((double)x); }
-float nanf(const char *tag) { return (float)nan(tag); }
 
 #define LDBL_LN2_HI 0xb17217f7d1cfp-48L
 #define LDBL_LN2_LO 0xf35793c7673007e6p-113L
@@ -630,27 +468,7 @@ long double fmal(long double x, long double y, long double z) {
     return sum + (low + error);
 }
 
-double fma(double x, double y, double z) {
-    if (is_nan(x) || is_nan(y) || is_nan(z) || is_inf(x) || is_inf(y) || is_inf(z)
-        || x == 0.0 || y == 0.0)
-        return x * y + z;
-    if (z == 0.0) return x * y;
-    long double low, e1, e2, e3;
-    long double high = two_product((long double)x, (long double)y, &low);
-    long double s1 = two_sum(high, (long double)z, &e1);
-    long double t = two_sum(low, e1, &e2);
-    long double u = two_sum(s1, t, &e3);
-    return (double)round_to_odd(u, e3 + e2);
-}
 
-float fmaf(float x, float y, float z) {
-    if (x != x || y != y || z != z || x == 0.0f || y == 0.0f
-        || is_inf((double)x) || is_inf((double)y) || is_inf((double)z))
-        return x * y + z;
-    long double error;
-    long double sum = two_sum((long double)x * (long double)y, (long double)z, &error);
-    return (float)round_to_odd(sum, error);
-}
 
 long double hypotl(long double x, long double y) {
     if (ld_is_inf(x) || ld_is_inf(y)) return ld_inf(false);
@@ -1132,57 +950,21 @@ long double tgammal(long double x) {
     return numerator / denominator * expl(lgamma_near_two(z - 2.0L));
 }
 
-double asinh(double x) { return (double)asinhl((long double)x); }
-double acosh(double x) { return (double)acoshl((long double)x); }
-double atanh(double x) { return (double)atanhl((long double)x); }
 double erf(double x) { return (double)erfl((long double)x); }
 double erfc(double x) { return (double)erfcl((long double)x); }
 double lgamma(double x) { return (double)lgammal((long double)x); }
 double tgamma(double x) { return (double)tgammal((long double)x); }
-double remainder(double x, double y) { return (double)remainderl((long double)x, (long double)y); }
 
-double remquo(double x, double y, int *quotient) {
-    return (double)remquol((long double)x, (long double)y, quotient);
-}
 
-double nextafter(double x, double y) {
-    if (is_nan(x) || is_nan(y)) return x + y;
-    if (x == y) return y;
-    if (x == 0.0) return copysign(from_bits(1), y);
-    uint64_t bits = bits_of(x);
-    if ((x < y) == !negative_bit(x)) bits++;
-    else bits--;
-    return from_bits(bits);
-}
 
-double nexttoward(double x, long double y) {
-    if (is_nan(x) || ld_is_nan(y)) return (double)((long double)x + y);
-    if ((long double)x == y) return (double)y;
-    return nextafter(x, make_inf((long double)x > y));
-}
 
-int ilogb(double x) { return ilogbl((long double)x); }
-double logb(double x) { return (double)logbl((long double)x); }
 
-double scalbln(double x, long n) {
-    if (n > 100000) n = 100000;
-    if (n < -100000) n = -100000;
-    return ldexp(x, (int)n);
-}
 
-FLOAT_WRAP1(asinh)
-FLOAT_WRAP1(acosh)
-FLOAT_WRAP1(atanh)
 FLOAT_WRAP1(erf)
 FLOAT_WRAP1(erfc)
 FLOAT_WRAP1(lgamma)
 FLOAT_WRAP1(tgamma)
-FLOAT_WRAP1(logb)
-FLOAT_WRAP2(remainder)
 
-float remquof(float x, float y, int *quotient) {
-    return (float)remquol((long double)x, (long double)y, quotient);
-}
 
 static uint32_t float_bits(float value) {
     union { float f; uint32_t u; } c = {value};
@@ -1195,22 +977,5 @@ static float float_from_bits(uint32_t bits) {
     return c.f;
 }
 
-float nextafterf(float x, float y) {
-    if (x != x || y != y) return x + y;
-    if (x == y) return y;
-    if (x == 0.0f) return copysignf(float_from_bits(1), y);
-    uint32_t bits = float_bits(x);
-    if ((x < y) == ((bits >> 31) == 0)) bits++;
-    else bits--;
-    return float_from_bits(bits);
-}
 
-float nexttowardf(float x, long double y) {
-    if (x != x || ld_is_nan(y)) return (float)((long double)x + y);
-    if ((long double)x == y) return (float)y;
-    return nextafterf(x, (long double)x > y ? -__builtin_inff() : __builtin_inff());
-}
 
-int ilogbf(float x) { return ilogbl((long double)x); }
-float scalblnf(float x, long n) { return (float)scalbln((double)x, n); }
-long long llrintf(float x) { return llrint((double)x); }

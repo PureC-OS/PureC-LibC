@@ -74,7 +74,7 @@ static inline double pcm_exp_dd(double eh, double el, uint32_t sign)
     return sign ? -y : y;
 }
 
-// e^x = hi + *lo без округления, только для |x| < 512 (масштаб влезает).
+// e^x = hi + *lo без округления (пара нормализована), только для |x| < 512.
 static inline double pcm_exp_pair(double x, double *lo)
 {
     double kd = x * pcm_exp_data.invln2n + SHIFT;
@@ -85,8 +85,12 @@ static inline double pcm_exp_pair(double x, double *lo)
     double tmp = r + r2 * (E2 + r * E3) + r2 * r2 * (E4 + r * E5);
     uint64_t j = ki % PCM_EXP_N;
     double scale = asf64(asu64(pcm_exp_data.tab[j].hi) + ((ki - j) << (52 - PCM_EXP_BITS)));
-    *lo = scale * (tmp + pcm_exp_data.tab[j].tail);
-    return scale;
+    // Нормализуем: |*lo| <= ulp(hi)/2, иначе хвост до ~0.004 подставляет
+    // любые формулы первого порядка (1/(hi+lo) и т.п.).
+    double l = scale * (tmp + pcm_exp_data.tab[j].tail);
+    double h = scale + l;
+    *lo = l - (h - scale);
+    return h;
 }
 
 #endif
