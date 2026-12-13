@@ -116,25 +116,43 @@ static int reduce(double x, double *rh, double *rl)
     return n;
 }
 
-// sin(rh + rl) = hi + *lo, |rh| <= ~pi/4
+#define S0LO 0x1.5555555555555p-57 // 1/6 - S0
+#define K0LO 0x1.5555555555555p-59 // 1/24 - K0
+
+// sin(rh + rl) = hi + *lo, |rh| <= ~pi/4. Главный член r^3/6 (до 0.08 от
+// ответа) считаем точно, остальное — обычной арифметикой.
 static inline double sin_dd(double rh, double rl, double *lo)
 {
     double s = rh * rh;
-    double p = S0 + s * (S1 + s * (S2 + s * S3)) + s * s * s * s * (S4 + s * (S5 + s * (S6 + s * (S7 + s * S8))));
-    *lo = rl * (1.0 - 0.5 * s) - rh * s * p;
-    return rh;
+    double sl = two_prod_err(rh, rh, s);
+    double r3 = rh * s;
+    double r3l = two_prod_err(rh, s, r3) + rh * sl;
+    double t = r3 * S0;
+    double tl = two_prod_err(r3, S0, t) + r3l * S0 + r3 * S0LO;
+    double q = S1 + s * (S2 + s * S3) + s * s * s * (S4 + s * (S5 + s * (S6 + s * (S7 + s * S8))));
+    double h = rh - t;
+    double e = two_sum_err(rh, -t, h);
+    *lo = e - tl - r3 * s * q + rl * (1.0 - 0.5 * s);
+    return h;
 }
 
-// cos(rh + rl) = hi + *lo
+// cos(rh + rl) = hi + *lo. Точно: 1 - r^2/2 и r^4/24.
 static inline double cos_dd(double rh, double rl, double *lo)
 {
     double s = rh * rh;
     double sl = two_prod_err(rh, rh, s);
     double hz = 0.5 * s;
     double w = 1.0 - hz;
-    double c = K0 + s * (K1 + s * (K2 + s * K3)) + s * s * s * s * (K4 + s * (K5 + s * (K6 + s * (K7 + s * K8))));
-    *lo = ((1.0 - w) - hz) - 0.5 * sl + (s * s * c - rh * rl);
-    return w;
+    double corr = (1.0 - w) - hz; // точно
+    double s2 = s * s;
+    double s2l = two_prod_err(s, s, s2) + 2.0 * s * sl;
+    double u = s2 * K0;
+    double ul = two_prod_err(s2, K0, u) + s2l * K0 + s2 * K0LO;
+    double q = K1 + s * (K2 + s * K3) + s * s * s * (K4 + s * (K5 + s * (K6 + s * (K7 + s * K8))));
+    double h = w + u;
+    double e = two_sum_err(w, u, h);
+    *lo = e + corr - 0.5 * sl + ul + s2 * s * q - rh * rl;
+    return h;
 }
 
 static inline double tiny(double x)

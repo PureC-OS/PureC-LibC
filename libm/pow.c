@@ -9,7 +9,6 @@
 #include "log_data.h"
 
 #define LD pcm_log_data
-#define ED pcm_exp_data
 
 // log1p(z) = z - z^2/2 + z^3 * (1/3 - z/4 + ... ), до z^10
 #define P3 0x1.5555555555555p-2
@@ -65,44 +64,6 @@ static inline double log_dd(uint64_t ix, int kadj, double *lo)
     double e2 = two_sum_err(s, qh, h);
     *lo = e1 + e2 + ql + z2 + (k * LD.ln2lo + LD.tab[j].logc_lo) + rest;
     return h;
-}
-
-// e^(eh + el), знак sign. Как exp, только r поправляется на el.
-static inline double exp_dd(double eh, double el, uint32_t sign)
-{
-    uint32_t top = (asu64(eh) >> 52) & 0x7ff;
-    int special = 0;
-
-    if (top - 0x3c9 >= 0x408 - 0x3c9) {
-        if (top < 0x3c9) { // |eh| < 2^-54
-            double one = 1.0 + eh;
-            return sign ? -one : one;
-        }
-        if (eh > 0x1.63p+9)
-            return pcm_overflow(sign);
-        if (eh < -0x1.75p+9)
-            return pcm_underflow(sign);
-        special = 1;
-    }
-
-    double kd = eh * ED.invln2n + SHIFT;
-    uint64_t ki = asu64(kd);
-    kd -= SHIFT;
-    double r = (eh - kd * ED.ln2hi_n) + (el - kd * ED.ln2lo_n);
-    double r2 = r * r;
-    double tmp = r + r2 * (E2 + r * E3) + r2 * r2 * (E4 + r * E5);
-
-    uint64_t j = ki % PCM_EXP_N;
-    uint64_t sbits = asu64(ED.tab[j].hi) + ((ki - j) << (52 - PCM_EXP_BITS));
-    tmp += ED.tab[j].tail;
-    double y;
-    if (special) {
-        y = pcm_exp_special(tmp, sbits, kd > 0);
-    } else {
-        double scale = asf64(sbits);
-        y = scale + scale * tmp;
-    }
-    return sign ? -y : y;
 }
 
 // x = 2^e, y целое: ответ 2^(e*y) ровно, без всякого логарифма. Иначе
@@ -184,7 +145,7 @@ double pow(double x, double y)
     // |r| <= ln2/256, где полином уже не тянет.
     double e = eh + el;
     el = el - (e - eh);
-    return exp_dd(e, el, sign);
+    return pcm_exp_dd(e, el, sign);
 }
 
 float powf(float x, float y)

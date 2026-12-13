@@ -36,4 +36,57 @@ PCM_HIDDEN extern const struct pcm_exp_data {
 // sbits — биты масштаба (могут вылезти за double), positive — знак k.
 PCM_HIDDEN double pcm_exp_special(double tmp, uint64_t sbits, int positive);
 
+// e^(eh + el), знак sign. Как exp, только r поправляется на el.
+static inline double pcm_exp_dd(double eh, double el, uint32_t sign)
+{
+    uint32_t top = (asu64(eh) >> 52) & 0x7ff;
+    int special = 0;
+
+    if (top - 0x3c9 >= 0x408 - 0x3c9) {
+        if (top < 0x3c9) { // |eh| < 2^-54
+            double one = 1.0 + eh;
+            return sign ? -one : one;
+        }
+        if (eh > 0x1.63p+9)
+            return pcm_overflow(sign);
+        if (eh < -0x1.75p+9)
+            return pcm_underflow(sign);
+        special = 1;
+    }
+
+    double kd = eh * pcm_exp_data.invln2n + SHIFT;
+    uint64_t ki = asu64(kd);
+    kd -= SHIFT;
+    double r = (eh - kd * pcm_exp_data.ln2hi_n) + (el - kd * pcm_exp_data.ln2lo_n);
+    double r2 = r * r;
+    double tmp = r + r2 * (E2 + r * E3) + r2 * r2 * (E4 + r * E5);
+
+    uint64_t j = ki % PCM_EXP_N;
+    uint64_t sbits = asu64(pcm_exp_data.tab[j].hi) + ((ki - j) << (52 - PCM_EXP_BITS));
+    tmp += pcm_exp_data.tab[j].tail;
+    double y;
+    if (special) {
+        y = pcm_exp_special(tmp, sbits, kd > 0);
+    } else {
+        double scale = asf64(sbits);
+        y = scale + scale * tmp;
+    }
+    return sign ? -y : y;
+}
+
+// e^x = hi + *lo без округления, только для |x| < 512 (масштаб влезает).
+static inline double pcm_exp_pair(double x, double *lo)
+{
+    double kd = x * pcm_exp_data.invln2n + SHIFT;
+    uint64_t ki = asu64(kd);
+    kd -= SHIFT;
+    double r = x - kd * pcm_exp_data.ln2hi_n - kd * pcm_exp_data.ln2lo_n;
+    double r2 = r * r;
+    double tmp = r + r2 * (E2 + r * E3) + r2 * r2 * (E4 + r * E5);
+    uint64_t j = ki % PCM_EXP_N;
+    double scale = asf64(asu64(pcm_exp_data.tab[j].hi) + ((ki - j) << (52 - PCM_EXP_BITS)));
+    *lo = scale * (tmp + pcm_exp_data.tab[j].tail);
+    return scale;
+}
+
 #endif
