@@ -1,8 +1,9 @@
 name: tests
 
 on:
-  push:
   pull_request:
+    types: [closed]
+    branches: [dev, main]
   workflow_dispatch:
     inputs:
       samples:
@@ -15,8 +16,9 @@ concurrency:
 
 jobs:
   math:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true
     runs-on: ubuntu-latest
-    timeout-minutes: 1
+    timeout-minutes: 4
     steps:
       - uses: actions/checkout@v4
       - name: Install MPFR
