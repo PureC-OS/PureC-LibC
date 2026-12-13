@@ -147,86 +147,6 @@ static double exp_core(long double t) {
 }
 
 
-double expm1(double x) {
-    if (is_nan(x)) return x;
-    if (x > LIBM_EXP_MAX) return make_inf(false);
-    if (x < -40.0) return -1.0;
-    long double t = (long double)x * x87_log2e();
-    if (t > -1.0L && t < 1.0L)
-        return (double)x87_f2xm1(t);
-    return exp(x) - 1.0;
-}
-
-static double log_with_scale(double x, long double scale) {
-    if (is_nan(x)) return x;
-    if (x < 0.0) return make_nan();
-    if (x == 0.0) return make_inf(true);
-    if (is_inf(x)) return x;
-    long double v = x;
-    long double near_one = v - 1.0L;
-    if (near_one > -LIBM_LOG1P_LIMIT && near_one < LIBM_LOG1P_LIMIT)
-        return (double)x87_yl2xp1(near_one, scale);
-    return (double)x87_yl2x(v, scale);
-}
-
-double log(double x) { return log_with_scale(x, x87_ln2()); }
-double log2(double x) { return log_with_scale(x, 1.0L); }
-double log10(double x) { return log_with_scale(x, x87_lg2()); }
-
-double log1p(double x) {
-    if (is_nan(x)) return x;
-    if (x < -1.0) return make_nan();
-    if (x == -1.0) return make_inf(true);
-    if (is_inf(x)) return x;
-    long double v = x;
-    if (v > -LIBM_LOG1P_LIMIT && v < LIBM_LOG1P_LIMIT)
-        return (double)x87_yl2xp1(v, x87_ln2());
-    return (double)x87_yl2x(1.0L + v, x87_ln2());
-}
-
-static bool is_integer(double y) {
-    if (y >= LIBM_TWO_52 || y <= -LIBM_TWO_52) return true;
-    return y == trunc(y);
-}
-
-static bool is_odd_integer(double y) {
-    if (y >= 9007199254740992.0 || y <= -9007199254740992.0) return false;
-    if (!is_integer(y)) return false;
-    return fmod(y, 2.0) != 0.0;
-}
-
-double pow(double x, double y) {
-    if (y == 0.0) return 1.0;
-    if (x == 1.0) return 1.0;
-    if (is_nan(x) || is_nan(y)) return make_nan();
-    bool neg_x = negative_bit(x);
-    bool odd = is_odd_integer(y);
-    if (x == 0.0) {
-        if (y < 0.0) return make_inf(neg_x && odd);
-        return (neg_x && odd) ? -0.0 : 0.0;
-    }
-    if (is_inf(y)) {
-        double ax = fabs(x);
-        if (ax == 1.0) return 1.0;
-        bool grow = (ax > 1.0) == (y > 0.0);
-        return grow ? make_inf(false) : 0.0;
-    }
-    if (is_inf(x)) {
-        if (neg_x) {
-            if (y < 0.0) return (odd) ? -0.0 : 0.0;
-            return make_inf(odd);
-        }
-        return y < 0.0 ? 0.0 : make_inf(false);
-    }
-    if (neg_x && !is_integer(y)) return make_nan();
-    long double t = x87_yl2x((long double)fabs(x), (long double)y);
-    double magnitude;
-    if (t >= 1024.0L) magnitude = make_inf(false);
-    else if (t < -1076.0L) magnitude = 0.0;
-    else magnitude = exp_core(t);
-    return (neg_x && odd) ? -magnitude : magnitude;
-}
-
 double sin(double x) {
     if (is_nan(x) || is_inf(x)) return make_nan();
     if (x == 0.0) return x;
@@ -420,11 +340,6 @@ FLOAT_WRAP1(atan)
 FLOAT_WRAP1(sinh)
 FLOAT_WRAP1(cosh)
 FLOAT_WRAP1(tanh)
-FLOAT_WRAP1(expm1)
-FLOAT_WRAP1(log)
-FLOAT_WRAP1(log2)
-FLOAT_WRAP1(log10)
-FLOAT_WRAP1(log1p)
 FLOAT_WRAP1(sqrt)
 FLOAT_WRAP1(cbrt)
 FLOAT_WRAP1(fabs)
@@ -435,7 +350,6 @@ FLOAT_WRAP1(round)
 FLOAT_WRAP1(rint)
 FLOAT_WRAP1(nearbyint)
 FLOAT_WRAP2(atan2)
-FLOAT_WRAP2(pow)
 FLOAT_WRAP2(fmod)
 FLOAT_WRAP2(hypot)
 FLOAT_WRAP2(copysign)

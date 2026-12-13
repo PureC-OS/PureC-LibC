@@ -16,7 +16,9 @@ endif
 
 CPPFLAGS :=
 DEPFLAGS := -MMD -MP
-ARCH_FLAGS := -m64 -mno-red-zone -mcmodel=small
+# fp-contract=off: компилятор не имеет права склеивать a*b+c в FMA,
+# иначе безошибочные трюки libm (Деккер, two_sum) ломаются.
+ARCH_FLAGS := -m64 -mno-red-zone -mcmodel=small -ffp-contract=off
 USER_CFLAGS := -g -O1 -ffreestanding -fno-stack-protector -fno-pic $(HOST_NOPIE) $(ARCH_FLAGS) $(HOST_FIX)
 USER_SO_CFLAGS := -g -O2 -ffreestanding -fno-stack-protector -fPIC -fno-plt $(ARCH_FLAGS) $(HOST_FIX)
 LD_STUB_CFLAGS := -g -O2 -ffreestanding -fno-builtin -fno-stack-protector -fPIE \

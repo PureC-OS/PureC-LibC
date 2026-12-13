@@ -43,6 +43,28 @@ static inline void force_eval(double x)
     (void)y;
 }
 
+// Безошибочные операции (без FMA, по Деккеру): a + b = s + err точно,
+// a * b = p + err точно. Нужны везде, где double-а мало на промежуточный
+// результат.
+static inline double two_sum_err(double a, double b, double s)
+{
+    double bb = s - a;
+    return (a - (s - bb)) + (b - bb);
+}
+
+static inline double split_hi(double a)
+{
+    double t = a * 134217729.0; // 2^27 + 1
+    return t - (t - a);
+}
+
+static inline double two_prod_err(double a, double b, double p)
+{
+    double ah = split_hi(a), al = a - ah;
+    double bh = split_hi(b), bl = b - bh;
+    return ((ah * bh - p) + ah * bl + al * bh) + al * bl;
+}
+
 // Все возвращают готовый результат, так что пишется просто
 // `return pcm_overflow(sign);`. sign != 0 значит отрицательный.
 PCM_HIDDEN double pcm_domain(double x);      // NaN, FE_INVALID, EDOM (NaN на входе пропускает молча)

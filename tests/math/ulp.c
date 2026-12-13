@@ -60,12 +60,33 @@ static long double random_bits(int t)
     }
 }
 
+// Половина точек — случайные биты, четверть — равномерно по «интересному»
+// диапазону, четверть — у 1 или у 0 со смещением 2^-1..2^-60: там у
+// логарифмов, pow, expm1 и прочих живут самые подлые случаи.
 static long double sample(int t, double lo, double hi)
 {
-    if (rng() & 1)
+    uint64_t r = rng();
+    if (r & 1)
         return random_bits(t);
     long double u = (long double)(rng() >> 11) * 0x1p-53L;
-    return lo + (hi - lo) * u;
+    if (r & 2)
+        return lo + (hi - lo) * u;
+    long double d = ldexpl(u, -(int)(1 + rng() % 60));
+    if (r & 4)
+        d = -d;
+    return (r & 8) ? 1.0L + d : d;
+}
+
+static long double to_type(int t, long double v);
+
+static void pow_hard(int t, long double *x, long double *y)
+{
+    long double u = (long double)(rng() >> 11) * 0x1p-53L;
+    long double d = ldexpl(0.5L + u, -(int)(1 + rng() % 50));
+    *x = to_type(t, (rng() & 1) ? 1.0L + d : 1.0L - d);
+    long double lim = t == T_FLOAT ? 100.0L : t == T_DOUBLE ? 745.0L : 11400.0L;
+    long double target = -lim + 2 * lim * (long double)(rng() >> 11) * 0x1p-53L;
+    *y = target / logl(*x);
 }
 
 static long double to_type(int t, long double v)
@@ -170,8 +191,17 @@ int main(int argc, char **argv)
                 if (f->nargs == 2)
                     measure(f, t, sample(t, f->lo1, f->hi1), hard[h], &s);
             }
-            for (long k = 0; k < n; k++)
+            for (long k = 0; k < n; k++) {
+                if (f->nargs == 2 && strcmp(f->name, "pow") == 0 && (k & 1)) {
+                    // x у единицы, y такой, что x^y где угодно от 2^-1074
+                    // до 2^1024: тут ошибка в ln x бьёт сильнее всего
+                    long double x, y;
+                    pow_hard(t, &x, &y);
+                    measure(f, t, x, y, &s);
+                    continue;
+                }
                 measure(f, t, sample(t, f->lo1, f->hi1), sample(t, f->lo2, f->hi2), &s);
+            }
 
             printf("%-14s %8ld %12.3g %8ld  ", name, s.n, s.max, s.bad);
             if (s.max == 0) printf("-\n");
