@@ -147,39 +147,8 @@ static double exp_core(long double t) {
 }
 
 
-double sin(double x) {
-    if (is_nan(x) || is_inf(x)) return make_nan();
-    if (x == 0.0) return x;
-    int q;
-    long double r = trig_reduce(x, &q);
-    switch (q) {
-        case 0: return (double)x87_sin(r);
-        case 1: return (double)x87_cos(r);
-        case 2: return -(double)x87_sin(r);
-        default: return -(double)x87_cos(r);
-    }
-}
 
-double cos(double x) {
-    if (is_nan(x) || is_inf(x)) return make_nan();
-    int q;
-    long double r = trig_reduce(x, &q);
-    switch (q) {
-        case 0: return (double)x87_cos(r);
-        case 1: return -(double)x87_sin(r);
-        case 2: return -(double)x87_cos(r);
-        default: return (double)x87_sin(r);
-    }
-}
 
-double tan(double x) {
-    if (is_nan(x) || is_inf(x)) return make_nan();
-    if (x == 0.0) return x;
-    int q;
-    long double r = trig_reduce(x, &q);
-    long double t = x87_tan(r);
-    return (q & 1) ? (double)(-1.0L / t) : (double)t;
-}
 
 double atan2(double y, double x) {
     if (is_nan(x) || is_nan(y)) return make_nan();
@@ -331,9 +300,6 @@ double nan(const char *tag) {
 #define FLOAT_WRAP2(name) \
     float name##f(float x, float y) { return (float)name((double)x, (double)y); }
 
-FLOAT_WRAP1(sin)
-FLOAT_WRAP1(cos)
-FLOAT_WRAP1(tan)
 FLOAT_WRAP1(asin)
 FLOAT_WRAP1(acos)
 FLOAT_WRAP1(atan)
