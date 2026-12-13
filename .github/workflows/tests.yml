@@ -9,7 +9,6 @@ on:
         description: "Random samples per function and type"
         default: "200000"
 
-# Новый пуш в ту же ветку отменяет старый прогон.
 concurrency:
   group: tests-${{ github.ref }}
   cancel-in-progress: true
@@ -17,7 +16,7 @@ concurrency:
 jobs:
   math:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 1
     steps:
       - uses: actions/checkout@v4
       - name: Install MPFR
@@ -26,7 +25,6 @@ jobs:
         run: make -C tests all
       - name: Edge cases
         run: make -C tests math-edge
-      # !cancelled(), а не always(): always() игнорирует кнопку Cancel.
       - name: ULP vs MPFR
         if: ${{ !cancelled() }}
         env:
