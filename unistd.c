@@ -53,14 +53,22 @@ int open(const char *path, int flags, ...)
         errno = EINVAL;
         return -1;
     }
+    /* mode ядру только при O_CREAT; 0 там значит "не задан" (старое 0644) */
+    unsigned int mode = 0;
+    if (flags & O_CREAT)
+    {
+        va_list arguments;
+        va_start(arguments, flags);
+        mode = va_arg(arguments, unsigned int) & ~(unsigned int)__purec_umask_get() & 07777u;
+        va_end(arguments);
+    }
     return syscall_result(pc_syscall(SYS_FD_OPEN, (uint64_t)(uintptr_t)path,
-                                     (uint64_t)(uint32_t)flags, 0));
+                                     (uint64_t)(uint32_t)flags, mode));
 }
 
 int creat(const char *path, int mode)
 {
-    (void)mode;
-    return open(path, O_WRONLY | O_CREAT | O_TRUNC);
+    return open(path, O_WRONLY | O_CREAT | O_TRUNC, mode);
 }
 
 ssize_t read(int fd, void *buffer, size_t count)

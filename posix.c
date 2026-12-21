@@ -30,6 +30,8 @@ mode_t umask(mode_t mask)
     return previous;
 }
 
+mode_t __purec_umask_get(void) { return current_umask; }
+
 uid_t getuid(void) { return (uid_t)pc_getuid(); }
 uid_t geteuid(void) { return (uid_t)pc_syscall(SYS_GETEUID, 0, 0, 0); }
 gid_t getgid(void) { return (gid_t)pc_syscall(SYS_GETGID, 0, 0, 0); }
