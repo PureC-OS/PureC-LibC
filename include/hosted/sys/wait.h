@@ -17,6 +17,8 @@ extern "C" {
 #endif
 pid_t waitpid(pid_t pid, int *status, int options);
 pid_t wait(int *status);
+struct rusage;
+pid_t wait4(pid_t pid, int *status, int options, struct rusage *usage);
 #ifdef __cplusplus
 }
 #endif

@@ -30,6 +30,7 @@ char *stpcpy(char *destination, const char *source);
 char *strsep(char **cursor, const char *delimiters);
 char *strndup(const char *text, size_t count);
 char *strerror(int code);
+char *strsignal(int sig);
 char *strtok(char *text, const char *delimiters);
 char *strtok_r(char *text, const char *delimiters, char **saved);
 int strerror_r(int code, char *buffer, size_t size);

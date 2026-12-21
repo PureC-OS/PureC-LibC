@@ -49,6 +49,9 @@ typedef struct {
     int si_signo;
     int si_code;
     void *si_addr;
+    int si_pid;
+    unsigned int si_uid;
+    int si_status;
 } siginfo_t;
 
 #define ILL_ILLOPC 1

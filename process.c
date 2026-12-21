@@ -9,6 +9,7 @@
 #include "include/hosted/stdio.h"
 #include "include/hosted/sys/wait.h"
 #include "include/hosted/sys/time.h"
+#include "include/hosted/sys/resource.h"
 #include "include/purec.h"
 #include <stdarg.h>
 #include <stdbool.h>
@@ -92,6 +93,14 @@ pid_t waitpid(pid_t pid, int *status, int options) {
 }
 
 pid_t wait(int *status) { return waitpid(-1, status, 0); }
+
+// wait4: ждём как waitpid, а rusage берём у getrusage(CHILDREN).
+// Ядро по детям счётчиков пока не ведёт, так что там нули, но интерфейс честный.
+pid_t wait4(pid_t pid, int *status, int options, struct rusage *usage) {
+    pid_t r = waitpid(pid, status, options);
+    if (r > 0 && usage) getrusage(RUSAGE_CHILDREN, usage);
+    return r;
+}
 
 int pause(void) {
     pc_syscall(SYS_PAUSE, 0, 0, 0);
