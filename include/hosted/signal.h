@@ -1,6 +1,7 @@
 #pragma once
 // PureC hosted libc: signal. Kernel-backed: handlers run on return to
-// user mode (syscall exit or timer tick); siginfo is not populated.
+// user mode (syscall exit or timer tick). siginfo carries si_signo, and for
+// faults si_code and si_addr; sender pid/uid are not filled in.
 
 #ifdef __cplusplus
 extern "C" {
@@ -43,8 +44,6 @@ typedef int sig_atomic_t;
 #define SA_NOCLDSTOP 1
 #define SA_NOCLDWAIT 2
 
-// Minimal siginfo for TCC's -run backtrace sources to compile.
-// Never populated on PureC OS (no delivery); handlers stay unarmed.
 typedef struct {
     int si_signo;
     int si_code;
@@ -60,6 +59,7 @@ typedef struct {
 #define SEGV_MAPERR 1
 #define SEGV_ACCERR 2
 #define BUS_ADRALN 1
+#define BUS_ADRERR 2
 
 #define SIG_BLOCK 0
 #define SIG_UNBLOCK 1

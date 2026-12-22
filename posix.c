@@ -594,7 +594,7 @@ static char *template_tail(char *path, size_t *count)
     return path + length - 6;
 }
 
-int mkstemp(char *path)
+int mkostemp(char *path, int flags)
 {
     size_t count;
     char *tail = path ? template_tail(path, &count) : 0;
@@ -606,7 +606,7 @@ int mkstemp(char *path)
     for (int attempt = 0; attempt < 100; attempt++)
     {
         template_fill(tail, count);
-        int fd = open(path, O_RDWR | O_CREAT | O_EXCL, 0600);
+        int fd = open(path, (flags & ~O_ACCMODE) | O_RDWR | O_CREAT | O_EXCL, 0600);
         if (fd >= 0)
             return fd;
         if (errno != EEXIST)
@@ -614,6 +614,11 @@ int mkstemp(char *path)
     }
     errno = EEXIST;
     return -1;
+}
+
+int mkstemp(char *path)
+{
+    return mkostemp(path, 0);
 }
 
 char *mktemp(char *path)

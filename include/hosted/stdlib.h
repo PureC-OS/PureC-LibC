@@ -63,6 +63,7 @@ int setenv(const char *name, const char *value, int overwrite);
 int unsetenv(const char *name);
 int clearenv(void);
 int mkstemp(char *path);
+int mkostemp(char *path, int flags);
 int getloadavg(double loadavg[], int count);
 char *mktemp(char *path);
 char *mkdtemp(char *path);

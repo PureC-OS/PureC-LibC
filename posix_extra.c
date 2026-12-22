@@ -354,12 +354,11 @@ int pthread_barrier_wait(pthread_barrier_t *barrier)
 
 int flock(int fd, int operation)
 {
-    if (fcntl(fd, F_GETFD) < 0)
-        return -1;
-    int base = operation & ~LOCK_NB;
-    if (base != LOCK_SH && base != LOCK_EX && base != LOCK_UN)
+    int64_t result = pc_syscall(SYS_FLOCK, (uint64_t)(int64_t)fd,
+                                (uint64_t)(uint32_t)operation, 0);
+    if (result < 0)
     {
-        errno = EINVAL;
+        errno = (int)-result;
         return -1;
     }
     return 0;

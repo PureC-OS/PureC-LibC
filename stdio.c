@@ -13,6 +13,14 @@
 #include <stdint.h>
 #include "pthread_impl.h"
 
+struct memory_sink {
+    char **buffer;
+    size_t *size;
+    char *data;
+    size_t length;
+    size_t capacity;
+};
+
 struct file_impl {
     int fd;
     uint8_t *buffer;
@@ -33,6 +41,7 @@ struct file_impl {
     bool has_pushed;
     int child_pid;
     char *temp_path;
+    struct memory_sink *memory;
     struct pc_rlock lock;
 };
 
@@ -116,6 +125,33 @@ int stdio_fd_write_all(int fd, const void *data, size_t size) {
     return 0;
 }
 
+static int memory_append(struct memory_sink *sink, const void *data, size_t size) {
+    if (size > SIZE_MAX - sink->length - 1) { errno = ENOMEM; return -1; }
+    size_t needed = sink->length + size + 1;
+    if (needed > sink->capacity) {
+        size_t capacity = sink->capacity > SIZE_MAX / 2 ? needed : sink->capacity * 2;
+        if (capacity < needed) capacity = needed;
+        char *grown = (char *)realloc(sink->data, capacity);
+        if (!grown) { errno = ENOMEM; return -1; }
+        sink->data = grown;
+        sink->capacity = capacity;
+    }
+    memcpy(sink->data + sink->length, data, size);
+    sink->length += size;
+    sink->data[sink->length] = '\0';
+    return 0;
+}
+
+static void memory_publish(const struct memory_sink *sink) {
+    *sink->buffer = sink->data;
+    *sink->size = sink->length;
+}
+
+static int stream_write_all(FILE *stream, const void *data, size_t size) {
+    if (stream->memory) return memory_append(stream->memory, data, size);
+    return stdio_fd_write_all(stream->fd, data, size);
+}
+
 static bool ensure_buffer(FILE *stream) {
     if (stream->buffer) return true;
     stream->buffer = (uint8_t *)malloc(BUFSIZ);
@@ -127,7 +163,7 @@ static bool ensure_buffer(FILE *stream) {
 static int flush_write(FILE *stream) {
     if (!stream->writing) return 0;
     int result = 0;
-    if (stream->length && stdio_fd_write_all(stream->fd, stream->buffer, stream->length) < 0) {
+    if (stream->length && stream_write_all(stream, stream->buffer, stream->length) < 0) {
         stream->error = true;
         result = EOF;
     }
@@ -226,6 +262,25 @@ FILE *fopen(const char *path, const char *mode) {
     return stream;
 }
 
+FILE *open_memstream(char **buffer, size_t *size) {
+    stdio_init_std();
+    if (!buffer || !size) { errno = EINVAL; return 0; }
+    struct memory_sink *sink = (struct memory_sink *)malloc(sizeof(*sink));
+    char *data = (char *)malloc(BUFSIZ);
+    FILE *stream = sink && data ? stream_create(-1, false, true, false, false) : 0;
+    if (!stream) {
+        if (!sink || !data) errno = ENOMEM;
+        free(sink);
+        free(data);
+        return 0;
+    }
+    data[0] = '\0';
+    *sink = (struct memory_sink){buffer, size, data, 0, BUFSIZ};
+    stream->memory = sink;
+    memory_publish(sink);
+    return stream;
+}
+
 static int fflush_nolock(FILE *stream) {
     if (!stream) {
         stdio_init_std();
@@ -238,7 +293,9 @@ static int fflush_nolock(FILE *stream) {
         return result;
     }
     if (stream == stdin) return 0;
-    return flush_write(stream);
+    int result = flush_write(stream);
+    if (stream->memory) memory_publish(stream->memory);
+    return result;
 }
 
 static int fclose_nolock(FILE *stream) {
@@ -268,6 +325,11 @@ static int fclose_nolock(FILE *stream) {
     }
     if (!known) { errno = EBADF; return EOF; }
     int result = flush_write(stream);
+    if (stream->memory) {
+        memory_publish(stream->memory);
+        free(stream->memory);
+        stream->memory = 0;
+    }
     if (stream->owns_fd && pc_syscall(SYS_FILE_CLOSE, (uint64_t)stream->fd, 0, 0) < 0 && result == 0)
         result = EOF;
     if (stream->temp_path) {
@@ -436,7 +498,7 @@ static int fputc_nolock(int value, FILE *stream) {
         stream->has_pushed = false;
     }
     if (stream->unbuffered) {
-        if (stdio_fd_write_all(stream->fd, &c, 1) < 0) { stream->error = true; return EOF; }
+        if (stream_write_all(stream, &c, 1) < 0) { stream->error = true; return EOF; }
         return value & 0xFF;
     }
     if (!ensure_buffer(stream)) return EOF;
@@ -533,7 +595,7 @@ static size_t fwrite_nolock(const void *buffer, size_t size, size_t count, FILE 
     }
     if (stream->unbuffered || total >= BUFSIZ) {
         if (flush_write(stream) != 0) return 0;
-        if (stdio_fd_write_all(stream->fd, in, total) < 0) { stream->error = true; return 0; }
+        if (stream_write_all(stream, in, total) < 0) { stream->error = true; return 0; }
         return count;
     }
     if (!ensure_buffer(stream)) return 0;

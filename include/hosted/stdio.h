@@ -55,6 +55,7 @@ FILE *popen(const char *command, const char *type);
 int pclose(FILE *stream);
 int fclose(FILE *stream);
 int fflush(FILE *stream);
+FILE *open_memstream(char **buffer, size_t *size);
 size_t fread(void *buffer, size_t size, size_t count, FILE *stream);
 size_t fwrite(const void *buffer, size_t size, size_t count, FILE *stream);
 int fseek(FILE *stream, long offset, int origin);

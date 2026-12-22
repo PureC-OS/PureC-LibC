@@ -204,6 +204,10 @@ int fcntl(int fd, int command, ...)
         return syscall_result(pc_syscall(SYS_FD_CTL, (uint64_t)fd, FD_CTL_GETFL, 0));
     case F_SETFL:
         return syscall_result(pc_syscall(SYS_FD_CTL, (uint64_t)fd, FD_CTL_SETFL, (uint64_t)argument));
+    case F_ADD_SEALS:
+        return syscall_result(pc_syscall(SYS_FD_CTL, (uint64_t)fd, FD_CTL_ADD_SEALS, (uint64_t)argument));
+    case F_GET_SEALS:
+        return syscall_result(pc_syscall(SYS_FD_CTL, (uint64_t)fd, FD_CTL_GET_SEALS, 0));
     case F_GETLK:
     {
         struct flock *lock = (struct flock *)(uintptr_t)argument;

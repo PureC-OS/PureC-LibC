@@ -4,6 +4,7 @@
 #include "include/hosted/sys/epoll.h"
 #include "include/hosted/sys/eventfd.h"
 #include "include/hosted/sys/mman.h"
+#include "include/hosted/sys/signalfd.h"
 #include "include/hosted/sys/timerfd.h"
 #include "include/hosted/unistd.h"
 #include <stdint.h>
@@ -84,6 +85,21 @@ int timerfd_gettime(int fd, struct itimerspec *value)
                                 (uint64_t)(uintptr_t)value, 0));
 }
 
+_Static_assert(sizeof(struct signalfd_siginfo) == sizeof(struct ksignalfd_siginfo),
+               "signalfd record size");
+
+int signalfd(int fd, const sigset_t *mask, int flags)
+{
+    if (!mask)
+    {
+        errno = EFAULT;
+        return -1;
+    }
+    return result_of(pc_syscall(SYS_SIGNALFD, (uint64_t)(int64_t)fd,
+                                (uint64_t)(uintptr_t)mask,
+                                (uint64_t)(uint32_t)flags));
+}
+
 int epoll_create1(int flags)
 {
     if (flags & ~EPOLL_CLOEXEC)
@@ -139,7 +155,7 @@ int memfd_create(const char *name, unsigned int flags)
         return -1;
     }
     return result_of(pc_syscall(SYS_MEMFD_CREATE, (uint64_t)(uintptr_t)name,
-                                (uint64_t)(flags & MFD_CLOEXEC), 0));
+                                (uint64_t)flags, 0));
 }
 
 int shm_open(const char *name, int flags, unsigned int mode)
