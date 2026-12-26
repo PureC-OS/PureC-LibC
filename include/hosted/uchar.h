@@ -4,9 +4,6 @@
 #include <stddef.h>
 #include "wchar.h"
 
-#define __STDC_UTF_16__ 1
-#define __STDC_UTF_32__ 1
-
 #ifdef __cplusplus
 extern "C" {
 #else
