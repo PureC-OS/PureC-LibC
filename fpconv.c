@@ -147,7 +147,7 @@ static long double assemble(unsigned __int128 mantissa, long exponent, bool stic
     if (exponent + drop < format->min_exponent)
         drop = format->min_exponent - exponent;
     bool inexact = sticky;
-    if (drop > length + 1) {
+    if (drop > length) {
         errno = ERANGE;
         return 0;
     }
@@ -372,10 +372,11 @@ static long double parse_decimal(const char *text, const char **end, enum pc_fp_
                                     1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22};
     const long limit = kind == PC_FP_LONG ? PC_FP_DIGITS_LONG : PC_FP_DIGITS_DOUBLE;
     const char *p = text, *first = NULL;
-    long count = 0, significant = 0, after_point = 0, significant_after = 0, exponent = 0;
+    long count = 0, used = 0, ten = 0, limit_ten = 0, exponent = 0;
     uint64_t small = 0;
     bool any = false, point = false, sticky = false;
-    for (;; p++) {
+    /* ten: на сколько десятичных разрядов сдвинута последняя ненулевая цифра, limit_ten то же для цифры limit. */
+    for (long after = 0;; p++) {
         if (*p == '.' && !point) {
             point = true;
             continue;
@@ -383,21 +384,27 @@ static long double parse_decimal(const char *text, const char **end, enum pc_fp_
         if (*p < '0' || *p > '9')
             break;
         any = true;
-        after_point += point;
+        after += point;
         if (!first && *p == '0')
             continue;
         if (!first)
             first = p;
         count++;
-        if (count > limit) {
-            sticky |= *p != '0';
-            continue;
+        if (!point) {
+            ten++;
+            limit_ten++;
         }
+        if (count == limit)
+            limit_ten = -after;
         if (count <= 19)
             small = small * 10 + (uint64_t)(*p - '0');
-        if (*p != '0') {
-            significant = count;
-            significant_after = after_point;
+        if (*p == '0')
+            continue;
+        if (count > limit) {
+            sticky = true;
+        } else {
+            used = count;
+            ten = -after;
         }
     }
     if (!any) {
@@ -409,28 +416,21 @@ static long double parse_decimal(const char *text, const char **end, enum pc_fp_
     if (!first)
         return 0;
     if (sticky) {
-        significant = limit;
-        significant_after = after_point - (count - limit);
+        used = limit;
+        ten = limit_ten;
     }
-    for (long extra = count < 19 ? count - significant : 19 - significant; extra > 0; extra--)
+    ten += exponent;
+    for (long extra = (count < 19 ? count : 19) - used; extra > 0; extra--)
         small /= 10;
-    long scale_ten = exponent - significant_after;
-    const char *scan = first;
-    long before = 0;
-    for (long seen = 0; scan < stop && *scan != '.'; scan++)
-        before += ++seen > significant;
-    if (!significant_after)
-        scale_ten += before;
-    if (kind != PC_FP_LONG && !sticky && significant <= 19 && small <= (1ULL << 53) && scale_ten >= -22 &&
-        scale_ten <= 22 && kind == PC_FP_DOUBLE) {
+    if (kind == PC_FP_DOUBLE && used <= 19 && small <= (1ULL << 53) && ten >= -22 && ten <= 22) {
         double value = (double)small;
-        return scale_ten < 0 ? value / powers[-scale_ten] : value * powers[scale_ten];
+        return ten < 0 ? value / powers[-ten] : value * powers[ten];
     }
-    if (scale_ten + significant > 5000 || scale_ten + significant < -5000) {
+    if (ten + used > 5000 || ten + used < -5000) {
         errno = ERANGE;
-        return scale_ten > 0 || scale_ten + significant > 0 ? __builtin_infl() : 0;
+        return ten + used > 0 ? __builtin_infl() : 0;
     }
-    return from_decimal(first, stop, significant, scale_ten, sticky, &formats[kind]);
+    return from_decimal(first, stop, used, ten, sticky, &formats[kind]);
 }
 
 long double pc_fp_parse(const char *text, const char **end, enum pc_fp_kind kind)
@@ -459,6 +459,10 @@ long double pc_fp_parse(const char *text, const char **end, enum pc_fp_kind kind
     } else {
         value = parse_decimal(p, &stop, kind);
     }
-    *end = stop == p ? text : stop;
+    if (stop == p) {
+        *end = text;
+        return 0;
+    }
+    *end = stop;
     return negative ? -value : value;
 }
