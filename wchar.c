@@ -8,6 +8,7 @@
 #include "include/hosted/stdlib.h"
 #include "include/hosted/string.h"
 #include "include/hosted/time.h"
+#include "include/hosted/uchar.h"
 #include "include/hosted/wchar.h"
 #include "include/hosted/wctype.h"
 #include <stdarg.h>
@@ -387,6 +388,78 @@ size_t mbsnrtowcs(wchar_t *out, const char **text, size_t limit, size_t count, m
     }
     *text = cursor;
     return produced;
+}
+
+size_t mbrtoc32(char32_t *out, const char *text, size_t count, mbstate_t *state)
+{
+    static mbstate_t own;
+    wchar_t code;
+    size_t used = mbrtowc(&code, text, count, state ? state : &own);
+    if (out && text && used != SIZE_ERROR && used != SIZE_PARTIAL)
+        *out = (char32_t)code;
+    return used;
+}
+
+size_t c32rtomb(char *out, char32_t code, mbstate_t *state)
+{
+    return wcrtomb(out, (wchar_t)code, state);
+}
+
+/* Вторая половина суррогатной пары ждёт следующего вызова в partial, state при этом 2. */
+size_t mbrtoc16(char16_t *out, const char *text, size_t count, mbstate_t *state)
+{
+    static mbstate_t own;
+    wchar_t code;
+    if (!state)
+        state = &own;
+    if (!text)
+        return mbrtowc(NULL, NULL, 0, state);
+    if (state->state == 2) {
+        if (out)
+            *out = (char16_t)state->partial;
+        state->state = 0;
+        state->partial = 0;
+        return (size_t)-3;
+    }
+    size_t used = mbrtowc(&code, text, count, state);
+    if (used == SIZE_ERROR || used == SIZE_PARTIAL)
+        return used;
+    if (code >= 0x10000) {
+        state->state = 2;
+        state->partial = 0xDC00 | ((unsigned)(code - 0x10000) & 0x3FF);
+        code = 0xD800 | ((code - 0x10000) >> 10);
+    }
+    if (out)
+        *out = (char16_t)code;
+    return used;
+}
+
+size_t c16rtomb(char *out, char16_t unit, mbstate_t *state)
+{
+    static mbstate_t own;
+    if (!state)
+        state = &own;
+    if (!out) {
+        state->state = 0;
+        state->partial = 0;
+        return 1;
+    }
+    unsigned code = unit;
+    if (state->state == 2) {
+        unsigned high = state->partial;
+        state->state = 0;
+        state->partial = 0;
+        if ((code & 0xFC00) != 0xDC00) {
+            errno = EILSEQ;
+            return SIZE_ERROR;
+        }
+        code = 0x10000 + ((high & 0x3FF) << 10 | (code & 0x3FF));
+    } else if ((code & 0xFC00) == 0xD800) {
+        state->state = 2;
+        state->partial = code;
+        return 0;
+    }
+    return wcrtomb(out, (wchar_t)code, state);
 }
 
 size_t mbsrtowcs(wchar_t *out, const char **text, size_t count, mbstate_t *state)

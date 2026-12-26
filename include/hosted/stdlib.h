@@ -43,6 +43,8 @@ int rand(void);
 void srand(unsigned int seed);
 long random(void);
 void srandom(unsigned int seed);
+char *initstate(unsigned int seed, char *state, size_t size);
+char *setstate(char *state);
 int rand_r(unsigned int *seed);
 long lrand48(void);
 long mrand48(void);
