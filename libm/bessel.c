@@ -102,7 +102,7 @@ static int y_special(double x, double *out)
     if (isnan(x))
         *out = x;
     else if (x < 0)
-        *out = (x - x) / (x - x) + 0.0 / 0.0;
+        *out = 0 * x / 0.0;
     else if (x == 0)
         *out = -1 / fabs(x);
     else if (isinf(x))
@@ -176,17 +176,14 @@ double jn(int n, double x)
     }
     // Порядок больше аргумента: вверх неустойчиво. Отношения J_k/J_{k-1}
     // цепной дробью сверху вниз, затем перемножаем от J_0 или J_1.
-    double start = order + 40 + 12 * cbrt(order);
-    double ratio = 0, product = 1, base_ratio = 0;
+    double start = floor(order + 40 + 12 * cbrt(order));
+    double ratio = 0, product = 1;
     for (double k = start; k > 1; k -= 1) {
         ratio = 1 / (2 * k / x - ratio);
-        if (k <= order) {
+        if (k <= order)
             product *= ratio;
-            if (product == 0)
-                break;
-        }
     }
-    base_ratio = 1 / (2 / x - ratio);
+    double base_ratio = 1 / (2 / x - ratio);
     // Берём то из J_0 и J_1, что дальше от нуля.
     double r = fabs(low) > fabs(high) ? low * base_ratio * product : high * product;
     return negative ? -r : r;
