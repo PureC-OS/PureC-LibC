@@ -193,6 +193,7 @@ char *strsignal(int sig) {
         case SIGTSTP: return "Stopped";
         case SIGTTIN: return "Stopped (tty input)";
         case SIGTTOU: return "Stopped (tty output)";
+        case SIGWINCH: return "Window changed";
         default: return "Unknown signal";
     }
 }

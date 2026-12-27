@@ -372,3 +372,9 @@ int strncasecmp(const char *left, const char *right, size_t count) {
     }
     return 0;
 }
+
+int ffs(int value) { return value ? __builtin_ctz((unsigned)value) + 1 : 0; }
+
+int ffsl(long value) { return value ? __builtin_ctzl((unsigned long)value) + 1 : 0; }
+
+int ffsll(long long value) { return value ? __builtin_ctzll((unsigned long long)value) + 1 : 0; }

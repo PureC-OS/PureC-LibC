@@ -531,7 +531,7 @@ static bool passwd_fill(char *line, const char *want_name, long want_uid)
     if (newline)
         *newline = '\0';
     long uid = strtol(fields[2], 0, 10);
-    if (want_name ? strcmp(fields[0], want_name) != 0 : uid != want_uid)
+    if (want_name ? strcmp(fields[0], want_name) != 0 : want_uid >= 0 && uid != want_uid)
         return false;
     strncpy(passwd_name, fields[0], sizeof(passwd_name) - 1);
     strncpy(passwd_password, fields[1], sizeof(passwd_password) - 1);
@@ -575,6 +575,32 @@ struct passwd *getpwnam(const char *name)
 }
 
 struct passwd *getpwuid(uid_t uid) { return passwd_lookup(0, (long)uid); }
+
+static FILE *passwd_stream;
+
+void endpwent(void)
+{
+    if (passwd_stream)
+        fclose(passwd_stream);
+    passwd_stream = 0;
+}
+
+void setpwent(void)
+{
+    endpwent();
+    passwd_stream = fopen("/etc/passwd", "r");
+}
+
+struct passwd *getpwent(void)
+{
+    char line[512];
+    if (!passwd_stream)
+        setpwent();
+    while (passwd_stream && fgets(line, sizeof(line), passwd_stream))
+        if (passwd_fill(line, 0, -1))
+            return &passwd_entry;
+    return 0;
+}
 
 static void template_fill(char *tail, size_t count)
 {
