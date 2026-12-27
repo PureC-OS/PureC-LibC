@@ -31,7 +31,7 @@ OBJ_DIR := $(BIN_DIR)/obj/libc
 LIB_DIR := $(BIN_DIR)/lib
 OBJECTS := $(addprefix $(OBJ_DIR)/,runtime.o stdlib.o string.o ctype.o stdio.o scanf.o unistd.o time.o \
 	setjmp.o dlfcn.o signal.o locale.o process.o posix.o tty.o socket.o syslog.o event.o posix_extra.o \
-	compat.o getopt.o fnmatch.o regex.o iconv.o malloc.o pthread.o wchar.o fpconv.o)
+	compat.o getopt.o fnmatch.o regex.o iconv.o malloc.o pthread.o wchar.o fpconv.o search.o)
 SO_OBJ_DIR := $(OBJ_DIR)/pic
 SO_OBJECTS := $(OBJECTS:$(OBJ_DIR)/%.o=$(SO_OBJ_DIR)/%.o)
 TARGET := $(LIB_DIR)/libpurec.a

@@ -342,6 +342,7 @@ char *strerror(int code) {
         case EROFS: return "Read-only file system";
         case EPROTO: return "Protocol error";
         case EPIPE: return "Broken pipe";
+        case EMSGSIZE: return "Message too long";
         case EDOM: return "Math argument out of domain";
         case ERANGE: return "Math result not representable";
         case ENOSYS: return "Function not implemented";
