@@ -115,8 +115,19 @@ ssize_t write(int fd, const void *buffer, size_t count)
                                               (uint64_t)(uintptr_t)buffer, count));
 }
 
+#define DIRFD_BASE 1000000
+#define DIRFD_SLOTS 64
+static char dirfd_paths[DIRFD_SLOTS][512];
+static int dirfd_used[DIRFD_SLOTS];
+
 int close(int fd)
 {
+    int slot = fd - DIRFD_BASE;
+    if (slot >= 0 && slot < DIRFD_SLOTS && dirfd_used[slot])
+    {
+        dirfd_used[slot] = 0;
+        return 0;
+    }
     int result = syscall_result(pc_syscall(SYS_FILE_CLOSE, (uint64_t)fd, 0, 0) < 0 ? -KERR_BADF : 0);
     if (result == 0 && fd == 0)
         stdio_stdin_reset();
@@ -312,11 +323,6 @@ struct dir_impl
     char path[512];
 };
 
-#define DIRFD_BASE 1000000
-#define DIRFD_SLOTS 64
-static char dirfd_paths[DIRFD_SLOTS][512];
-static int dirfd_used[DIRFD_SLOTS];
-
 #define DIR_CAPACITY 1024
 
 DIR *opendir(const char *path)
@@ -452,8 +458,15 @@ int openat(int dirfd_value, const char *path, int flags, ...)
         {
             if (!dirfd_used[slot])
             {
+                char absolute[512];
+                const char *resolved = resolve_user_path(full, absolute, sizeof(absolute));
+                if (strlen(resolved) >= sizeof(dirfd_paths[slot]))
+                {
+                    errno = ENAMETOOLONG;
+                    return -1;
+                }
                 dirfd_used[slot] = 1;
-                strcpy(dirfd_paths[slot], full);
+                strcpy(dirfd_paths[slot], resolved);
                 return DIRFD_BASE + slot;
             }
         }
@@ -461,6 +474,20 @@ int openat(int dirfd_value, const char *path, int flags, ...)
         return -1;
     }
     return open(full, flags & ~(O_NOFOLLOW | O_DIRECTORY), mode);
+}
+
+int fchdir(int fd)
+{
+    char path[512];
+    int slot = fd - DIRFD_BASE;
+    if (slot >= 0 && slot < DIRFD_SLOTS && dirfd_used[slot])
+        strcpy(path, dirfd_paths[slot]);
+    else if (fd < 0 || pc_syscall(SYS_FD_PATH, (uint64_t)fd, (uint64_t)(uintptr_t)path, sizeof(path)) <= 0)
+    {
+        errno = EBADF;
+        return -1;
+    }
+    return chdir(path);
 }
 
 DIR *fdopendir(int fd)

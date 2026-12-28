@@ -125,6 +125,7 @@ int dup2(int old_fd, int new_fd);
 int pipe(int fds[2]);
 int pipe2(int fds[2], int flags);
 int chdir(const char *path);
+int fchdir(int fd);
 int execve(const char *path, char *const *argv, char *const *envp);
 int execv(const char *path, char *const *argv);
 int execvp(const char *file, char *const *argv);
