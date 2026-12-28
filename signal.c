@@ -1,6 +1,7 @@
 // PureC hosted libc: signals on top of the kernel sigaction/sigprocmask/kill
 // syscalls (delivery on return to user mode).
 
+#include "include/hosted/setjmp.h"
 #include "include/hosted/signal.h"
 #include "include/hosted/sys/ucontext.h"
 #include "include/hosted/errno.h"
@@ -202,4 +203,17 @@ char *strsignal(int sig) {
         case SIGSYS: return "Bad system call";
         default: return "Unknown signal";
     }
+}
+
+int __purec_save_mask(sigjmp_buf environment, int save)
+{
+    environment->saved = save != 0;
+    return save ? sigprocmask(SIG_SETMASK, 0, &environment->mask) : 0;
+}
+
+void siglongjmp(sigjmp_buf environment, int value)
+{
+    if (environment->saved)
+        sigprocmask(SIG_SETMASK, &environment->mask, 0);
+    longjmp(environment->registers, value);
 }
