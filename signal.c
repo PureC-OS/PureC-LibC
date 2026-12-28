@@ -193,7 +193,13 @@ char *strsignal(int sig) {
         case SIGTSTP: return "Stopped";
         case SIGTTIN: return "Stopped (tty input)";
         case SIGTTOU: return "Stopped (tty output)";
+        case SIGXCPU: return "CPU time limit exceeded";
+        case SIGXFSZ: return "File size limit exceeded";
+        case SIGVTALRM: return "Virtual timer expired";
+        case SIGPROF: return "Profiling timer expired";
         case SIGWINCH: return "Window changed";
+        case SIGIO: return "I/O possible";
+        case SIGSYS: return "Bad system call";
         default: return "Unknown signal";
     }
 }

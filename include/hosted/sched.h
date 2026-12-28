@@ -40,6 +40,8 @@ extern "C"
     int setns(int fd, int nstype);
     int clone(int (*function)(void *), void *stack, int flags, void *argument, ...);
     int sched_yield(void);
+    int sched_get_priority_min(int policy);
+    int sched_get_priority_max(int policy);
     int sched_getaffinity(int pid, unsigned long size, cpu_set_t *set);
     int sched_setaffinity(int pid, unsigned long size, const cpu_set_t *set);
 
