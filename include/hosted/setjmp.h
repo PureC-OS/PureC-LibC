@@ -9,7 +9,7 @@ typedef unsigned long long jmp_buf[8];
 
 int setjmp(jmp_buf env) __attribute__((returns_twice));
 void longjmp(jmp_buf env, int value) __attribute__((noreturn));
-typedef struct
+typedef struct __sigjmp_state
 {
     jmp_buf registers;
     unsigned long mask;
