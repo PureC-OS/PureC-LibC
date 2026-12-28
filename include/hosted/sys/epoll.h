@@ -16,6 +16,7 @@ extern "C" {
 #define EPOLLPRI 0x002
 #define EPOLLOUT 0x004
 #define EPOLLERR 0x008
+#define EPOLLMSG 0x400U
 #define EPOLLHUP 0x010
 #define EPOLLRDNORM 0x040
 #define EPOLLRDBAND 0x080
