@@ -259,6 +259,16 @@ int chown(const char *path, uid_t owner, gid_t group)
     return 0;
 }
 
+int lchown(const char *path, uid_t owner, gid_t group)
+{
+    return chown(path, owner, group);
+}
+
+char *secure_getenv(const char *name)
+{
+    return getuid() == geteuid() && getgid() == getegid() ? getenv(name) : 0;
+}
+
 char *ttyname(int fd)
 {
     return isatty(fd) ? "/dev/tty" : 0;
