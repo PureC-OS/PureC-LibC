@@ -218,8 +218,15 @@ typedef struct
 
 #define ELFOSABI_NONE 0
 #define ELFOSABI_SYSV 0
+#define ELFOSABI_HPUX 1
+#define ELFOSABI_NETBSD 2
 #define ELFOSABI_GNU 3
 #define ELFOSABI_LINUX 3
+#define ELFOSABI_SOLARIS 6
+#define ELFOSABI_AIX 7
+#define ELFOSABI_IRIX 8
+#define ELFOSABI_FREEBSD 9
+#define ELFOSABI_OPENBSD 12
 #define EV_NONE 0
 #define EV_CURRENT 1
 
@@ -230,18 +237,23 @@ typedef struct
 #define ET_CORE 4
 
 #define EM_NONE 0
+#define EM_SPARC 2
 #define EM_386 3
+#define EM_68K 4
 #define EM_MIPS 8
+#define EM_PARISC 15
 #define EM_PPC 20
 #define EM_PPC64 21
 #define EM_S390 22
 #define EM_ARM 40
+#define EM_SH 42
 #define EM_SPARCV9 43
 #define EM_IA_64 50
 #define EM_X86_64 62
 #define EM_AARCH64 183
 #define EM_RISCV 243
 #define EM_LOONGARCH 258
+#define EM_ALPHA 0x9026
 
 #define SHN_UNDEF 0
 #define SHN_LORESERVE 0xff00
