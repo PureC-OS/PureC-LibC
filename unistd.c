@@ -751,6 +751,13 @@ int fstat(int fd, struct stat *info)
         info->st_mode = S_IFCHR | 0620;
         return 0;
     }
+    if (kind == FD_KIND_DEVICE)
+    {
+        info->st_dev = 5;
+        info->st_ino = 1;
+        info->st_mode = S_IFCHR | 0660;
+        return 0;
+    }
     if (kind == FD_KIND_PIPE)
     {
         info->st_dev = 3;
