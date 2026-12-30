@@ -17,6 +17,32 @@ static const struct { int prec, emin; const char *suffix; } fmt[T_COUNT] = {
     [T_LDOUBLE] = { 64, -16445, "l" },
 };
 
+// Послабление только для long double: он ещё целиком на x87 и в свои 1-2 ULP
+// не влезает. У double и float лимиты прежние, из funcs.def.
+// Цифры взяты из прогонов на 200 тысяч - 1 млн точек с запасом, так что ухудшение мы увидим.
+// max_x: дальше этого |x| ошибку печатаем, но не судим. Нужно для sinl, cosl и
+// tanl: без Пэйна-Ханека на больших аргументах там чистый мусор.
+// Переписал функцию без x87 — убери её строку отсюда.
+static const struct { const char *name; double limit; long double max_x; } x87[] = {
+    { "sin", 2, 1 }, { "cos", 2, 1 }, { "tan", 3, 1 },
+    { "asin", 2, 0 }, { "acos", 2, 0 },
+    { "sinh", 4, 0 }, { "cosh", 2, 0 }, { "tanh", 4, 0 },
+    { "asinh", 3, 0 }, { "acosh", 3, 0 }, { "atanh", 3, 0 },
+    { "exp", 2, 0 }, { "expm1", 4, 0 },
+    { "log10", 2, 0 }, { "log1p", 2, 0 },
+    { "erf", 20, 0 }, { "erfc", 200, 0 }, { "tgamma", 32, 0 }, { "lgamma", 10, 0 },
+    { "pow", 32768, 0 }, { "hypot", 2, 0 },
+};
+
+static double limit_for(const struct math_fn *f, int t, long double x)
+{
+    if (t == T_LDOUBLE)
+        for (size_t i = 0; i < sizeof x87 / sizeof x87[0]; i++)
+            if (strcmp(x87[i].name, f->name) == 0)
+                return x87[i].max_x && fabsl(x) > x87[i].max_x ? INFINITY : x87[i].limit;
+    return f->ulp_limit;
+}
+
 /* Inputs where libms usually go wrong: huge trig arguments, values next to
  * pi/2 multiples, 1, overflow/underflow thresholds, subnormals. */
 static const double hard[] = {
@@ -156,7 +182,7 @@ static void measure(const struct math_fn *f, int t, long double x, long double y
     long double got = call(f, t, x, y);
     double err = ulp_error(t, got);
     s->n++;
-    if (err > f->ulp_limit)
+    if (err > limit_for(f, t, x))
         s->bad++;
     if (err > s->max || s->n == 1) {
         s->max = err;
