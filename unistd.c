@@ -8,7 +8,7 @@
 #include "include/hosted/stdio.h"
 #include "include/hosted/sys/stat.h"
 #include "include/hosted/dirent.h"
-#include "include/purec/abi/fs_types.h"
+#include "include/purec/abi/fs/fs_types.h"
 #include "include/hosted/sys/mman.h"
 #include "include/purec.h"
 #include <stdarg.h>
@@ -46,6 +46,17 @@ int stdio_stream_fd(const FILE *stream);
 FILE *stdio_open_fd(int fd, const char *mode);
 void stdio_stdin_reset(void);
 
+#define DIRFD_BASE 1000000
+#define DIRFD_SLOTS 64
+static char dirfd_paths[DIRFD_SLOTS][512];
+static int dirfd_used[DIRFD_SLOTS];
+
+static int dirfd_slot(int fd)
+{
+    int slot = fd - DIRFD_BASE;
+    return slot >= 0 && slot < DIRFD_SLOTS && dirfd_used[slot] ? slot : -1;
+}
+
 int open(const char *path, int flags, ...)
 {
     if (!path)
@@ -53,18 +64,44 @@ int open(const char *path, int flags, ...)
         errno = EINVAL;
         return -1;
     }
-    return syscall_result(pc_syscall(SYS_FD_OPEN, (uint64_t)(uintptr_t)path,
-                                     (uint64_t)(uint32_t)flags, 0));
+    /* mode ядру только при O_CREAT; 0 там значит "не задан" (старое 0644) */
+    unsigned int mode = 0;
+    if (flags & O_CREAT)
+    {
+        va_list arguments;
+        va_start(arguments, flags);
+        mode = va_arg(arguments, unsigned int) & ~(unsigned int)__purec_umask_get() & 07777u;
+        va_end(arguments);
+    }
+    if (flags & O_DIRECTORY)
+        return openat(AT_FDCWD, path, flags);
+    int fd = syscall_result(pc_syscall(SYS_FD_OPEN, (uint64_t)(uintptr_t)path,
+                                       (uint64_t)(uint32_t)flags, mode));
+    int error = errno;
+    struct stat info;
+    if (fd >= 0 || error == ENOENT || error == EACCES || stat(path, &info) < 0 || !S_ISDIR(info.st_mode))
+    {
+        errno = error;
+        return fd;
+    }
+    if ((flags & O_ACCMODE) == O_RDONLY && !(flags & O_CREAT))
+        return openat(AT_FDCWD, path, flags | O_DIRECTORY);
+    errno = EISDIR;
+    return -1;
 }
 
 int creat(const char *path, int mode)
 {
-    (void)mode;
-    return open(path, O_WRONLY | O_CREAT | O_TRUNC);
+    return open(path, O_WRONLY | O_CREAT | O_TRUNC, mode);
 }
 
 ssize_t read(int fd, void *buffer, size_t count)
 {
+    if (dirfd_slot(fd) >= 0)
+    {
+        errno = EISDIR;
+        return -1;
+    }
     if (!buffer && count)
     {
         errno = EINVAL;
@@ -109,6 +146,12 @@ ssize_t write(int fd, const void *buffer, size_t count)
 
 int close(int fd)
 {
+    int slot = fd - DIRFD_BASE;
+    if (slot >= 0 && slot < DIRFD_SLOTS && dirfd_used[slot])
+    {
+        dirfd_used[slot] = 0;
+        return 0;
+    }
     int result = syscall_result(pc_syscall(SYS_FILE_CLOSE, (uint64_t)fd, 0, 0) < 0 ? -KERR_BADF : 0);
     if (result == 0 && fd == 0)
         stdio_stdin_reset();
@@ -178,6 +221,15 @@ int pipe2(int fds[2], int flags)
 
 int fcntl(int fd, int command, ...)
 {
+    if (dirfd_slot(fd) >= 0)
+    {
+        if (command == F_GETFD)
+            return FD_CLOEXEC;
+        if (command == F_SETFD || command == F_GETFL || command == F_SETFL)
+            return 0;
+        errno = EINVAL;
+        return -1;
+    }
     va_list arguments;
     va_start(arguments, command);
     long argument = va_arg(arguments, long);
@@ -196,6 +248,10 @@ int fcntl(int fd, int command, ...)
         return syscall_result(pc_syscall(SYS_FD_CTL, (uint64_t)fd, FD_CTL_GETFL, 0));
     case F_SETFL:
         return syscall_result(pc_syscall(SYS_FD_CTL, (uint64_t)fd, FD_CTL_SETFL, (uint64_t)argument));
+    case F_ADD_SEALS:
+        return syscall_result(pc_syscall(SYS_FD_CTL, (uint64_t)fd, FD_CTL_ADD_SEALS, (uint64_t)argument));
+    case F_GET_SEALS:
+        return syscall_result(pc_syscall(SYS_FD_CTL, (uint64_t)fd, FD_CTL_GET_SEALS, 0));
     case F_GETLK:
     {
         struct flock *lock = (struct flock *)(uintptr_t)argument;
@@ -299,11 +355,6 @@ struct dir_impl
     int pseudo_fd;
     char path[512];
 };
-
-#define DIRFD_BASE 1000000
-#define DIRFD_SLOTS 64
-static char dirfd_paths[DIRFD_SLOTS][512];
-static int dirfd_used[DIRFD_SLOTS];
 
 #define DIR_CAPACITY 1024
 
@@ -440,8 +491,15 @@ int openat(int dirfd_value, const char *path, int flags, ...)
         {
             if (!dirfd_used[slot])
             {
+                char absolute[512];
+                const char *resolved = resolve_user_path(full, absolute, sizeof(absolute));
+                if (strlen(resolved) >= sizeof(dirfd_paths[slot]))
+                {
+                    errno = ENAMETOOLONG;
+                    return -1;
+                }
                 dirfd_used[slot] = 1;
-                strcpy(dirfd_paths[slot], full);
+                strcpy(dirfd_paths[slot], resolved);
                 return DIRFD_BASE + slot;
             }
         }
@@ -449,6 +507,20 @@ int openat(int dirfd_value, const char *path, int flags, ...)
         return -1;
     }
     return open(full, flags & ~(O_NOFOLLOW | O_DIRECTORY), mode);
+}
+
+int fchdir(int fd)
+{
+    char path[512];
+    int slot = fd - DIRFD_BASE;
+    if (slot >= 0 && slot < DIRFD_SLOTS && dirfd_used[slot])
+        strcpy(path, dirfd_paths[slot]);
+    else if (fd < 0 || pc_syscall(SYS_FD_PATH, (uint64_t)fd, (uint64_t)(uintptr_t)path, sizeof(path)) <= 0)
+    {
+        errno = EBADF;
+        return -1;
+    }
+    return chdir(path);
 }
 
 DIR *fdopendir(int fd)
@@ -634,7 +706,6 @@ int __purec_fs_errno(int32_t status, int fallback)
 
 int mkdir(const char *path, unsigned int mode)
 {
-    (void)mode;
     if (!path)
     {
         errno = EINVAL;
@@ -645,14 +716,20 @@ int mkdir(const char *path, unsigned int mode)
     int32_t status = pc_directory_create(path);
     if (status < 0)
     {
-        errno = __purec_fs_errno(status, EEXIST);
+        struct stat info;
+        errno = lstat(path, &info) == 0 ? EEXIST : __purec_fs_errno(status, EEXIST);
         return -1;
     }
-    return 0;
+    mode_t mask = umask(0);
+    umask(mask);
+    mode &= 01777 & ~mask;
+    return mode == 0755 ? 0 : chmod(path, mode);
 }
 
 int fstat(int fd, struct stat *info)
 {
+    if (info && dirfd_slot(fd) >= 0)
+        return stat(dirfd_paths[dirfd_slot(fd)], info);
     if (!info)
     {
         errno = EINVAL;
@@ -674,11 +751,25 @@ int fstat(int fd, struct stat *info)
         info->st_mode = S_IFCHR | 0620;
         return 0;
     }
+    if (kind == FD_KIND_DEVICE)
+    {
+        info->st_dev = 5;
+        info->st_ino = 1;
+        info->st_mode = S_IFCHR | 0660;
+        return 0;
+    }
     if (kind == FD_KIND_PIPE)
     {
         info->st_dev = 3;
         info->st_ino = (unsigned long long)fd + 1;
         info->st_mode = S_IFIFO | 0600;
+        return 0;
+    }
+    if (kind == FD_KIND_SOCKET || kind == FD_KIND_EVENT)
+    {
+        info->st_dev = 4;
+        info->st_ino = (unsigned long long)fd + 1;
+        info->st_mode = kind == FD_KIND_SOCKET ? S_IFSOCK | 0777 : 0600;
         return 0;
     }
     struct file_stat_info raw;

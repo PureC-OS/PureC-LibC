@@ -665,7 +665,7 @@ static int name_lookup(const char *node, uint32_t *out, int max)
         }
     }
     if (answered)
-        return -EAI_NONAME;
+        return EAI_NONAME;
     struct net_if_info infos[NET_IF_MAX_COUNT];
     int found = pc_net_if_list(infos, NET_IF_MAX_COUNT);
     uint32_t tried[NET_IF_MAX_COUNT];
@@ -687,9 +687,9 @@ static int name_lookup(const char *node, uint32_t *out, int max)
         if (n > 0)
             return n;
         if (n == 0 && (rcode == 0 || rcode == 3))
-            return -EAI_NONAME;
+            return EAI_NONAME;
     }
-    return -EAI_AGAIN;
+    return EAI_AGAIN;
 }
 
 int getaddrinfo(const char *node, const char *service,
@@ -732,8 +732,11 @@ int getaddrinfo(const char *node, const char *service,
         else
         {
             count = name_lookup(node, addrs, RESOLVE_MAX);
+            /* EAI_* у нас отрицательные. Раньше тут было -EAI_AGAIN = +3, и
+             * getaddrinfo "находил" три адреса из мусора на стеке (указатели
+             * вида 0x7fffffeff770 превращались в 112.247.239.255). */
             if (count < 0)
-                return -count;
+                return count;
             if (count == 0)
                 return EAI_NONAME;
         }

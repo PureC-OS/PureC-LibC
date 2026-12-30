@@ -2,6 +2,7 @@
 // See hosted/stdio.h for the model. Unbuffered kernel fd use: the fd is
 // closed right after preload; all positioning happens in the heap buffer.
 
+#include "fpconv.h"
 #include "include/hosted/stdio.h"
 #include "include/hosted/stdlib.h"
 #include "include/hosted/string.h"
@@ -12,6 +13,14 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "pthread_impl.h"
+
+struct memory_sink {
+    char **buffer;
+    size_t *size;
+    char *data;
+    size_t length;
+    size_t capacity;
+};
 
 struct file_impl {
     int fd;
@@ -33,6 +42,7 @@ struct file_impl {
     bool has_pushed;
     int child_pid;
     char *temp_path;
+    struct memory_sink *memory;
     struct pc_rlock lock;
 };
 
@@ -116,6 +126,33 @@ int stdio_fd_write_all(int fd, const void *data, size_t size) {
     return 0;
 }
 
+static int memory_append(struct memory_sink *sink, const void *data, size_t size) {
+    if (size > SIZE_MAX - sink->length - 1) { errno = ENOMEM; return -1; }
+    size_t needed = sink->length + size + 1;
+    if (needed > sink->capacity) {
+        size_t capacity = sink->capacity > SIZE_MAX / 2 ? needed : sink->capacity * 2;
+        if (capacity < needed) capacity = needed;
+        char *grown = (char *)realloc(sink->data, capacity);
+        if (!grown) { errno = ENOMEM; return -1; }
+        sink->data = grown;
+        sink->capacity = capacity;
+    }
+    memcpy(sink->data + sink->length, data, size);
+    sink->length += size;
+    sink->data[sink->length] = '\0';
+    return 0;
+}
+
+static void memory_publish(const struct memory_sink *sink) {
+    *sink->buffer = sink->data;
+    *sink->size = sink->length;
+}
+
+static int stream_write_all(FILE *stream, const void *data, size_t size) {
+    if (stream->memory) return memory_append(stream->memory, data, size);
+    return stdio_fd_write_all(stream->fd, data, size);
+}
+
 static bool ensure_buffer(FILE *stream) {
     if (stream->buffer) return true;
     stream->buffer = (uint8_t *)malloc(BUFSIZ);
@@ -127,7 +164,7 @@ static bool ensure_buffer(FILE *stream) {
 static int flush_write(FILE *stream) {
     if (!stream->writing) return 0;
     int result = 0;
-    if (stream->length && stdio_fd_write_all(stream->fd, stream->buffer, stream->length) < 0) {
+    if (stream->length && stream_write_all(stream, stream->buffer, stream->length) < 0) {
         stream->error = true;
         result = EOF;
     }
@@ -226,6 +263,25 @@ FILE *fopen(const char *path, const char *mode) {
     return stream;
 }
 
+FILE *open_memstream(char **buffer, size_t *size) {
+    stdio_init_std();
+    if (!buffer || !size) { errno = EINVAL; return 0; }
+    struct memory_sink *sink = (struct memory_sink *)malloc(sizeof(*sink));
+    char *data = (char *)malloc(BUFSIZ);
+    FILE *stream = sink && data ? stream_create(-1, false, true, false, false) : 0;
+    if (!stream) {
+        if (!sink || !data) errno = ENOMEM;
+        free(sink);
+        free(data);
+        return 0;
+    }
+    data[0] = '\0';
+    *sink = (struct memory_sink){buffer, size, data, 0, BUFSIZ};
+    stream->memory = sink;
+    memory_publish(sink);
+    return stream;
+}
+
 static int fflush_nolock(FILE *stream) {
     if (!stream) {
         stdio_init_std();
@@ -238,7 +294,9 @@ static int fflush_nolock(FILE *stream) {
         return result;
     }
     if (stream == stdin) return 0;
-    return flush_write(stream);
+    int result = flush_write(stream);
+    if (stream->memory) memory_publish(stream->memory);
+    return result;
 }
 
 static int fclose_nolock(FILE *stream) {
@@ -268,6 +326,11 @@ static int fclose_nolock(FILE *stream) {
     }
     if (!known) { errno = EBADF; return EOF; }
     int result = flush_write(stream);
+    if (stream->memory) {
+        memory_publish(stream->memory);
+        free(stream->memory);
+        stream->memory = 0;
+    }
     if (stream->owns_fd && pc_syscall(SYS_FILE_CLOSE, (uint64_t)stream->fd, 0, 0) < 0 && result == 0)
         result = EOF;
     if (stream->temp_path) {
@@ -436,7 +499,7 @@ static int fputc_nolock(int value, FILE *stream) {
         stream->has_pushed = false;
     }
     if (stream->unbuffered) {
-        if (stdio_fd_write_all(stream->fd, &c, 1) < 0) { stream->error = true; return EOF; }
+        if (stream_write_all(stream, &c, 1) < 0) { stream->error = true; return EOF; }
         return value & 0xFF;
     }
     if (!ensure_buffer(stream)) return EOF;
@@ -533,7 +596,7 @@ static size_t fwrite_nolock(const void *buffer, size_t size, size_t count, FILE 
     }
     if (stream->unbuffered || total >= BUFSIZ) {
         if (flush_write(stream) != 0) return 0;
-        if (stdio_fd_write_all(stream->fd, in, total) < 0) { stream->error = true; return 0; }
+        if (stream_write_all(stream, in, total) < 0) { stream->error = true; return 0; }
         return count;
     }
     if (!ensure_buffer(stream)) return 0;
@@ -606,7 +669,7 @@ void setbuf(FILE *stream, char *buffer) {
     if (stream) setvbuf(stream, buffer, buffer ? _IOFBF : _IONBF, BUFSIZ);
 }
 
-// ---- printf engine (integers, chars, strings, pointers; no floats) ----
+// ---- printf engine ----
 
 struct fmt_sink {
     char *buffer;
@@ -688,128 +751,156 @@ static void format_unsigned(struct fmt_sink *sink, unsigned long long value,
     }
 }
 
-static const unsigned long long printf_pow10[19] = {
-    1ULL, 10ULL, 100ULL, 1000ULL, 10000ULL, 100000ULL, 1000000ULL,
-    10000000ULL, 100000000ULL, 1000000000ULL, 10000000000ULL,
-    100000000000ULL, 1000000000000ULL, 10000000000000ULL,
-    100000000000000ULL, 1000000000000000ULL, 10000000000000000ULL,
-    100000000000000000ULL, 1000000000000000000ULL
+struct number_style {
+    int width;
+    int precision;
+    bool left, zero, plus, space, alternate;
 };
 
-// sign must already be emitted by the caller when zero==false; when
-// zero==true the sign goes first, then zero padding (mirrors integers).
-static void format_double(struct fmt_sink *sink, double value, int precision,
-                          int width, bool left, bool zero, bool plus,
-                          bool space, char spec) {
-    uint64_t bits = 0;
-    memcpy(&bits, &value, sizeof(bits));
-    bool negative = (bits >> 63) != 0;
-    bool scientific = spec == 'e' || spec == 'E';
-    char exp_mark = spec == 'E' ? 'E' : 'e';
-    char sign = 0;
-    if (negative) sign = '-';
-    else if (plus) sign = '+';
-    else if (space) sign = ' ';
-    if (((bits >> 52) & 0x7FF) == 0x7FF) {
-        bool is_nan = (bits & 0xFFFFFFFFFFFFFULL) != 0;
-        bool upper = spec == 'F' || spec == 'E';
-        const char *text = is_nan ? (upper ? "NAN" : "nan")
-                                  : (upper ? "INF" : "inf");
-        if (is_nan && !negative) sign = 0;
-        int count = 3;
-        int pad = width > count + (sign ? 1 : 0) ? width - count - (sign ? 1 : 0) : 0;
-        if (!left) { for (int i = 0; i < pad; i++) sink_putc(sink, ' '); }
-        if (sign) sink_putc(sink, sign);
+static void sink_fill(struct fmt_sink *sink, char c, long count) {
+    while (count-- > 0) sink_putc(sink, c);
+}
+
+// Знак, приставка и отступы вокруг тела длиной length. Возвращает хвостовой отступ.
+static long number_open(struct fmt_sink *sink, const struct number_style *style, char sign,
+                        const char *prefix, long length, bool zero) {
+    long pad = style->width - length - (sign != 0) - (long)strlen(prefix);
+    if (!style->left && !zero) sink_fill(sink, ' ', pad);
+    if (sign) sink_putc(sink, sign);
+    sink_write(sink, prefix, strlen(prefix));
+    if (!style->left && zero) sink_fill(sink, '0', pad);
+    return style->left ? pad : 0;
+}
+
+static void write_digits(struct fmt_sink *sink, const struct pc_decimal *decimal, long from, long count) {
+    for (long i = from; i < from + count; i++)
+        sink_putc(sink, i >= 0 && i < decimal->count ? decimal->digits[i] : '0');
+}
+
+static void format_decimal(struct fmt_sink *sink, long double value, const struct number_style *style,
+                           char sign, char spec, bool wide) {
+    char digits[wide ? PC_FP_DIGITS_LONG : PC_FP_DIGITS_DOUBLE];
+    struct pc_decimal decimal = {.digits = digits};
+    char kind = (char)(spec | 32);
+    long precision = style->precision < 0 ? 6 : style->precision;
+    pc_fp_digits(value, &decimal);
+    if (kind == 'g') {
+        long keep = precision ? precision : 1;
+        pc_fp_round(&decimal, keep);
+        long exponent = decimal.count ? decimal.point - 1 : 0;
+        kind = exponent < -4 || exponent >= keep ? 'e' : 'f';
+        precision = kind == 'e' ? keep - 1 : keep - 1 - exponent;
+        if (!style->alternate) {
+            long needed = kind == 'e' ? decimal.count - 1 : (long)decimal.count - decimal.point;
+            if (!decimal.count || needed < 0) needed = 0;
+            if (precision > needed) precision = needed;
+        }
+    } else {
+        pc_fp_round(&decimal, kind == 'e' ? precision + 1 : precision + decimal.point);
+    }
+    if (!decimal.count) decimal.point = 1;
+    bool dot = precision > 0 || style->alternate;
+    char tail[8];
+    int tail_length = 0;
+    long whole = 1;
+    if (kind == 'e') {
+        int exponent = decimal.point - 1;
+        char reversed[5];
+        int count = 0;
+        tail[tail_length++] = spec & 32 ? 'e' : 'E';
+        tail[tail_length++] = exponent < 0 ? '-' : '+';
+        for (int rest = exponent < 0 ? -exponent : exponent; rest || count < 2; rest /= 10)
+            reversed[count++] = (char)('0' + rest % 10);
+        while (count) tail[tail_length++] = reversed[--count];
+    } else if (decimal.point > 1) {
+        whole = decimal.point;
+    }
+    long start = kind == 'e' ? 0 : decimal.point - whole;
+    long pad = number_open(sink, style, sign, "", whole + dot + precision + tail_length,
+                           style->zero && !style->left);
+    write_digits(sink, &decimal, start, whole);
+    if (dot) sink_putc(sink, '.');
+    write_digits(sink, &decimal, start + whole, precision);
+    sink_write(sink, tail, (size_t)tail_length);
+    sink_fill(sink, ' ', pad);
+}
+
+static void format_hexadecimal(struct fmt_sink *sink, long double value, const struct number_style *style,
+                               char sign, char spec, bool wide) {
+    const char *alphabet = spec == 'A' ? "0123456789ABCDEF" : "0123456789abcdef";
+    union {
+        long double value;
+        struct { uint64_t mantissa; uint16_t exponent; } part;
+    } bits = {.value = value};
+    // Ведущая цифра всегда 1 (у нуля 0), дальше 63 бита дроби, сдвинутые к старшему краю.
+    uint64_t mantissa = bits.part.mantissa;
+    int exponent = 0;
+    uint64_t lead = 0, fraction = 0;
+    if (mantissa) {
+        int shift = __builtin_clzll(mantissa);
+        exponent = (bits.part.exponent & 0x7FFF ? bits.part.exponent & 0x7FFF : 1) - 16383 - shift;
+        lead = 1;
+        fraction = shift < 63 ? mantissa << shift << 1 : 0;
+        if (!wide && exponent < -1022) {
+            int down = -1022 - exponent;
+            fraction = (fraction >> 1 | 1ULL << 63) >> (down - 1);
+            lead = 0;
+            exponent = -1022;
+        }
+    }
+    int precision = style->precision;
+    if (precision < 0) {
+        precision = fraction ? 16 - __builtin_ctzll(fraction) / 4 : 0;
+    } else if (precision < 16) {
+        int drop = 64 - precision * 4;
+        uint64_t rest = drop == 64 ? fraction : fraction & ((1ULL << drop) - 1);
+        uint64_t half = 1ULL << (drop - 1);
+        uint64_t kept = drop == 64 ? 0 : fraction >> drop;
+        bool odd = precision ? kept & 1 : lead & 1;
+        if (rest > half || (rest == half && odd)) {
+            kept++;
+            if (precision ? kept >> (precision * 4) : 1) {
+                kept = 0;
+                lead++;
+            }
+        }
+        fraction = drop == 64 ? 0 : kept << drop;
+    }
+    char tail[8];
+    int tail_length = 0, count = 0;
+    char reversed[6];
+    tail[tail_length++] = spec == 'A' ? 'P' : 'p';
+    tail[tail_length++] = exponent < 0 ? '-' : '+';
+    for (int rest = exponent < 0 ? -exponent : exponent; rest || !count; rest /= 10)
+        reversed[count++] = (char)('0' + rest % 10);
+    while (count) tail[tail_length++] = reversed[--count];
+    bool dot = precision > 0 || style->alternate;
+    long pad = number_open(sink, style, sign, spec == 'A' ? "0X" : "0x", 1 + dot + (long)precision + tail_length,
+                           style->zero && !style->left);
+    sink_putc(sink, alphabet[lead]);
+    if (dot) sink_putc(sink, '.');
+    for (int i = 0; i < precision; i++) {
+        sink_putc(sink, alphabet[fraction >> 60]);
+        fraction <<= 4;
+    }
+    sink_write(sink, tail, (size_t)tail_length);
+    sink_fill(sink, ' ', pad);
+}
+
+static void format_floating(struct fmt_sink *sink, long double value, const struct number_style *style,
+                            char spec, bool wide) {
+    bool negative = __builtin_signbit(value);
+    char sign = negative ? '-' : style->plus ? '+' : style->space ? ' ' : 0;
+    if (value != value || value - value != 0) {
+        const char *text = value != value ? (spec & 32 ? "nan" : "NAN") : (spec & 32 ? "inf" : "INF");
+        long pad = number_open(sink, style, sign, "", 3, false);
         sink_write(sink, text, 3);
-        if (left) { for (int i = 0; i < pad; i++) sink_putc(sink, ' '); }
+        sink_fill(sink, ' ', pad);
         return;
     }
-    if (precision < 0) precision = 6;
-    if (precision > 18) precision = 18;
-    double magnitude = negative ? -value : value;
-    // Fixed notation overflows u64 past 2^63; delegate those to %e.
-    if (!scientific && magnitude >= 9.223372036854776e18) scientific = true;
-    int decimal_exp = 0;
-    unsigned long long int_part = 0;
-    unsigned long long frac_part = 0;
-    if (scientific) {
-        if (magnitude == 0.0) {
-            int_part = 0;
-            frac_part = 0;
-            decimal_exp = 0;
-        } else {
-            while (magnitude >= 10.0) { magnitude /= 10.0; decimal_exp++; }
-            while (magnitude < 1.0) { magnitude *= 10.0; decimal_exp--; }
-            unsigned long long scaled =
-                (unsigned long long)(magnitude * (double)printf_pow10[precision] + 0.5);
-            if (scaled >= printf_pow10[precision] * 10ULL) {
-                scaled /= 10ULL;
-                decimal_exp++;
-            }
-            int_part = scaled / printf_pow10[precision];
-            frac_part = scaled % printf_pow10[precision];
-        }
-    } else {
-        int_part = (unsigned long long)magnitude;
-        double frac = magnitude - (double)int_part;
-        frac_part = (unsigned long long)(frac * (double)printf_pow10[precision] + 0.5);
-        if (frac_part >= printf_pow10[precision]) {
-            frac_part = 0;
-            int_part++;
-        }
-    }
-    // Digit count of the integer part.
-    char reversed[24];
-    int int_digits = 0;
-    if (int_part == 0) reversed[int_digits++] = '0';
-    else {
-        unsigned long long tmp = int_part;
-        while (tmp) { reversed[int_digits++] = (char)('0' + tmp % 10); tmp /= 10; }
-    }
-    int total = int_digits + (sign ? 1 : 0);
-    // Plain %f omits the point at precision 0.
-    int point = precision > 0 ? 1 : 0;
-    total += point + precision;
-    int exp_len = 0;
-    if (scientific) {
-        int e = decimal_exp < 0 ? -decimal_exp : decimal_exp;
-        exp_len = 2 + 1; // 'e', sign, at least 2 digits
-        if (e >= 100) exp_len++;
-    }
-    total += exp_len;
-    int pad = width > total ? width - total : 0;
-    char pad_char = (zero && !left) ? '0' : ' ';
-    if (!left) {
-        if (pad_char == '0') {
-            if (sign) sink_putc(sink, sign);
-            for (int i = 0; i < pad; i++) sink_putc(sink, '0');
-        } else {
-            for (int i = 0; i < pad; i++) sink_putc(sink, ' ');
-            if (sign) sink_putc(sink, sign);
-        }
-    } else {
-        if (sign) sink_putc(sink, sign);
-    }
-    for (int i = int_digits - 1; i >= 0; i--) sink_putc(sink, reversed[i]);
-    if (point) {
-        sink_putc(sink, '.');
-        unsigned long long divisor = printf_pow10[precision ? precision - 1 : 0];
-        for (int i = 0; i < precision; i++) {
-            sink_putc(sink, (char)('0' + (frac_part / divisor) % 10));
-            divisor /= 10;
-        }
-    }
-    if (scientific) {
-        int e = decimal_exp < 0 ? -decimal_exp : decimal_exp;
-        sink_putc(sink, exp_mark);
-        sink_putc(sink, decimal_exp < 0 ? '-' : '+');
-        if (e >= 100) sink_putc(sink, (char)('0' + e / 100));
-        sink_putc(sink, (char)('0' + (e / 10) % 10));
-        sink_putc(sink, (char)('0' + e % 10));
-    }
-    if (left) {
-        for (int i = 0; i < pad; i++) sink_putc(sink, ' ');
-    }
+    if (negative) value = -value;
+    if ((spec | 32) == 'a') format_hexadecimal(sink, value, style, sign, spec, wide);
+    else format_decimal(sink, value, style, sign, spec, wide);
 }
 
 static void format_signed(struct fmt_sink *sink, long long value, int width,
@@ -884,6 +975,7 @@ static int format_core(struct fmt_sink *sink, const char *format, va_list args) 
         else if (*format == 'j') { length = 5; format++; }
         else if (*format == 'z') { length = 6; format++; }
         else if (*format == 't') { length = 7; format++; }
+        else if (*format == 'L') { length = 8; format++; }
         if (width_star) {
             width = va_arg(args, int);
             if (width < 0) { width = -width; left = true; }
@@ -964,15 +1056,18 @@ static int format_core(struct fmt_sink *sink, const char *format, va_list args) 
             case 'f':
             case 'F':
             case 'e':
-            case 'E': {
-                double value = va_arg(args, double);
-                format_double(sink, value, precision, width, left, zero,
-                              plus, space, spec);
+            case 'E':
+            case 'g':
+            case 'G':
+            case 'a':
+            case 'A': {
+                long double value = length == 8 ? va_arg(args, long double) : (long double)va_arg(args, double);
+                struct number_style style = {width, precision, left, zero, plus, space, alternate};
+                format_floating(sink, value, &style, spec, length == 8);
                 break;
             }
             default:
-                // Unknown (incl. %g/%G/%a without FP-string support):
-                // print literally so output stays aligned and debuggable.
+                // Unknown: print literally so output stays aligned and debuggable.
                 sink_putc(sink, '%');
                 sink_putc(sink, spec);
                 break;

@@ -43,6 +43,8 @@ int rand(void);
 void srand(unsigned int seed);
 long random(void);
 void srandom(unsigned int seed);
+char *initstate(unsigned int seed, char *state, size_t size);
+char *setstate(char *state);
 int rand_r(unsigned int *seed);
 long lrand48(void);
 long mrand48(void);
@@ -59,10 +61,12 @@ void qsort_r(void *base, size_t count, size_t size,
              int (*compare)(const void *, const void *, void *), void *context);
 
 char *getenv(const char *name);
+char *secure_getenv(const char *name);
 int setenv(const char *name, const char *value, int overwrite);
 int unsetenv(const char *name);
 int clearenv(void);
 int mkstemp(char *path);
+int mkostemp(char *path, int flags);
 int getloadavg(double loadavg[], int count);
 char *mktemp(char *path);
 char *mkdtemp(char *path);

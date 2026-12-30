@@ -1,9 +1,11 @@
 // PureC hosted libc: signals on top of the kernel sigaction/sigprocmask/kill
 // syscalls (delivery on return to user mode).
 
+#include "include/hosted/setjmp.h"
 #include "include/hosted/signal.h"
 #include "include/hosted/sys/ucontext.h"
 #include "include/hosted/errno.h"
+#include "include/hosted/string.h"
 #include "include/purec.h"
 #include <stddef.h>
 #include <stdint.h>
@@ -166,4 +168,52 @@ int getcontext(ucontext_t *context) {
     (void)context;
     errno = ENOSYS;
     return -1;
+}
+
+// Имя сигнала текстом. Строки константные, ничего не выделяем и не копируем.
+char *strsignal(int sig) {
+    switch (sig) {
+        case SIGHUP: return "Hangup";
+        case SIGINT: return "Interrupt";
+        case SIGQUIT: return "Quit";
+        case SIGILL: return "Illegal instruction";
+        case SIGTRAP: return "Trace/breakpoint trap";
+        case SIGABRT: return "Aborted";
+        case SIGBUS: return "Bus error";
+        case SIGFPE: return "Floating point exception";
+        case SIGKILL: return "Killed";
+        case SIGUSR1: return "User defined signal 1";
+        case SIGSEGV: return "Segmentation fault";
+        case SIGUSR2: return "User defined signal 2";
+        case SIGPIPE: return "Broken pipe";
+        case SIGALRM: return "Alarm clock";
+        case SIGTERM: return "Terminated";
+        case SIGCHLD: return "Child exited";
+        case SIGCONT: return "Continued";
+        case SIGSTOP: return "Stopped (signal)";
+        case SIGTSTP: return "Stopped";
+        case SIGTTIN: return "Stopped (tty input)";
+        case SIGTTOU: return "Stopped (tty output)";
+        case SIGXCPU: return "CPU time limit exceeded";
+        case SIGXFSZ: return "File size limit exceeded";
+        case SIGVTALRM: return "Virtual timer expired";
+        case SIGPROF: return "Profiling timer expired";
+        case SIGWINCH: return "Window changed";
+        case SIGIO: return "I/O possible";
+        case SIGSYS: return "Bad system call";
+        default: return "Unknown signal";
+    }
+}
+
+int __purec_save_mask(sigjmp_buf environment, int save)
+{
+    environment->saved = save != 0;
+    return save ? sigprocmask(SIG_SETMASK, 0, &environment->mask) : 0;
+}
+
+void siglongjmp(sigjmp_buf environment, int value)
+{
+    if (environment->saved)
+        sigprocmask(SIG_SETMASK, &environment->mask, 0);
+    longjmp(environment->registers, value);
 }

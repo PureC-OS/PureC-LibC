@@ -2,13 +2,8 @@
 
 #include <stdbool.h>
 #include <stdint.h>
-#include "purec/abi/fs_types.h"
-#include "purec/abi/mouse.h"
-#include "purec/abi/key_event.h"
-#include "purec/abi/keyboard.h"
-#include "purec/abi/storage_types.h"
 #include "purec/abi/syscall.h"
-#include "purec/abi/trace.h"
+#include "purec/gui.h"
 
 struct pc_display_info {
     uint32_t width;

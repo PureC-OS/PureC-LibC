@@ -6,51 +6,171 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+typedef long long vec __attribute__((vector_size(16), aligned(1), may_alias));
+typedef uint64_t word8 __attribute__((aligned(1), may_alias));
+typedef uint32_t word4 __attribute__((aligned(1), may_alias));
+typedef uint16_t word2 __attribute__((aligned(1), may_alias));
+
+#define REP_MIN 2048
+#define LOAD(p, off) (*(const vec *)((p) + (off)))
+#define STORE(p, off, v) (*(vec *)((p) + (off)) = (v))
+#define KEEP_LOOPS __attribute__((optimize("no-tree-loop-distribute-patterns")))
+
+/* До 64 байт: сначала всё прочитать, потом записать, поэтому годится и для memmove. */
+static inline void copy_small(uint8_t *d, const uint8_t *s, size_t n) {
+    if (n >= 32) {
+        vec a = LOAD(s, 0), b = LOAD(s, 16), c = LOAD(s, n - 32), e = LOAD(s, n - 16);
+        STORE(d, 0, a);
+        STORE(d, 16, b);
+        STORE(d, n - 32, c);
+        STORE(d, n - 16, e);
+    } else if (n >= 16) {
+        vec a = LOAD(s, 0), b = LOAD(s, n - 16);
+        STORE(d, 0, a);
+        STORE(d, n - 16, b);
+    } else if (n >= 8) {
+        uint64_t a = *(const word8 *)s, b = *(const word8 *)(s + n - 8);
+        *(word8 *)d = a;
+        *(word8 *)(d + n - 8) = b;
+    } else if (n >= 4) {
+        uint32_t a = *(const word4 *)s, b = *(const word4 *)(s + n - 4);
+        *(word4 *)d = a;
+        *(word4 *)(d + n - 4) = b;
+    } else if (n >= 2) {
+        uint16_t a = *(const word2 *)s, b = *(const word2 *)(s + n - 2);
+        *(word2 *)d = a;
+        *(word2 *)(d + n - 2) = b;
+    } else if (n) {
+        *d = *s;
+    }
+}
+
+KEEP_LOOPS static void copy_forward(uint8_t *d, const uint8_t *s, size_t n) {
+    vec tail0 = LOAD(s, n - 64), tail1 = LOAD(s, n - 48), tail2 = LOAD(s, n - 32), tail3 = LOAD(s, n - 16);
+    uint8_t *end = d + n;
+    while (n > 64) {
+        vec a = LOAD(s, 0), b = LOAD(s, 16), c = LOAD(s, 32), e = LOAD(s, 48);
+        STORE(d, 0, a);
+        STORE(d, 16, b);
+        STORE(d, 32, c);
+        STORE(d, 48, e);
+        d += 64;
+        s += 64;
+        n -= 64;
+    }
+    STORE(end, -64, tail0);
+    STORE(end, -48, tail1);
+    STORE(end, -32, tail2);
+    STORE(end, -16, tail3);
+}
+
+KEEP_LOOPS static void copy_backward(uint8_t *d, const uint8_t *s, size_t n) {
+    vec head0 = LOAD(s, 0), head1 = LOAD(s, 16), head2 = LOAD(s, 32), head3 = LOAD(s, 48);
+    while (n > 64) {
+        vec a = LOAD(s, n - 16), b = LOAD(s, n - 32), c = LOAD(s, n - 48), e = LOAD(s, n - 64);
+        STORE(d, n - 16, a);
+        STORE(d, n - 32, b);
+        STORE(d, n - 48, c);
+        STORE(d, n - 64, e);
+        n -= 64;
+    }
+    STORE(d, 0, head0);
+    STORE(d, 16, head1);
+    STORE(d, 32, head2);
+    STORE(d, 48, head3);
+}
+
 void *memcpy(void *destination, const void *source, size_t count) {
-    uint8_t *d = (uint8_t *)destination;
-    const uint8_t *s = (const uint8_t *)source;
-    for (size_t i = 0; i < count; i++) d[i] = s[i];
+    if (count <= 64) {
+        copy_small(destination, source, count);
+        return destination;
+    }
+#ifdef __x86_64__
+    if (count >= REP_MIN) {
+        void *d = destination;
+        __asm__ volatile("rep movsb" : "+D"(d), "+S"(source), "+c"(count) : : "memory");
+        return destination;
+    }
+#endif
+    copy_forward(destination, source, count);
     return destination;
 }
 
 void *memmove(void *destination, const void *source, size_t count) {
-    uint8_t *d = (uint8_t *)destination;
-    const uint8_t *s = (const uint8_t *)source;
-    if (d < s) {
-        for (size_t i = 0; i < count; i++) d[i] = s[i];
-    } else if (d > s) {
-        for (size_t i = count; i > 0; i--) d[i - 1] = s[i - 1];
-    }
+    uintptr_t ahead = (uintptr_t)destination - (uintptr_t)source;
+    if (count <= 64)
+        copy_small(destination, source, count);
+    else if (ahead >= count && -ahead >= count)
+        memcpy(destination, source, count);
+    else if (ahead >= count)
+        copy_forward(destination, source, count);
+    else if (ahead)
+        copy_backward(destination, source, count);
     return destination;
 }
 
-void *memset(void *destination, int value, size_t count) {
+KEEP_LOOPS void *memset(void *destination, int value, size_t count) {
     uint8_t *d = (uint8_t *)destination;
-    for (size_t i = 0; i < count; i++) d[i] = (uint8_t)value;
+    uint64_t pattern = (uint8_t)value * 0x0101010101010101ULL;
+    if (count < 16) {
+        if (count >= 8) {
+            *(word8 *)d = pattern;
+            *(word8 *)(d + count - 8) = pattern;
+        } else if (count >= 4) {
+            *(word4 *)d = (uint32_t)pattern;
+            *(word4 *)(d + count - 4) = (uint32_t)pattern;
+        } else {
+            for (size_t i = 0; i < count; i++) d[i] = (uint8_t)value;
+        }
+        return destination;
+    }
+#ifdef __x86_64__
+    if (count >= REP_MIN) {
+        __asm__ volatile("rep stosb" : "+D"(d), "+c"(count) : "a"(value) : "memory");
+        return destination;
+    }
+#endif
+    vec wide = {(long long)pattern, (long long)pattern};
+    for (size_t i = 0; i + 16 <= count; i += 16) STORE(d, i, wide);
+    STORE(d, count - 16, wide);
     return destination;
 }
 
 int memcmp(const void *left, const void *right, size_t count) {
     const uint8_t *l = (const uint8_t *)left;
     const uint8_t *r = (const uint8_t *)right;
-    for (size_t i = 0; i < count; i++) {
+    size_t i = 0;
+    while (i + 8 <= count && *(const word8 *)(l + i) == *(const word8 *)(r + i)) i += 8;
+    for (; i < count; i++) {
         if (l[i] != r[i]) return l[i] < r[i] ? -1 : 1;
     }
     return 0;
 }
 
+#define ONES 0x0101010101010101ULL
+#define HIGHS 0x8080808080808080ULL
+#define HAS_ZERO(x) (((x) - ONES) & ~(x) & HIGHS)
+
 void *memchr(const void *buffer, int value, size_t count) {
     const uint8_t *b = (const uint8_t *)buffer;
-    for (size_t i = 0; i < count; i++) {
+    uint64_t pattern = (uint8_t)value * ONES;
+    size_t i = 0;
+    while (i + 8 <= count && !HAS_ZERO(*(const word8 *)(b + i) ^ pattern)) i += 8;
+    for (; i < count; i++) {
         if (b[i] == (uint8_t)value) return (void *)(b + i);
     }
     return 0;
 }
 
 size_t strlen(const char *text) {
-    size_t length = 0;
-    while (text[length]) length++;
-    return length;
+    const char *p = text;
+    for (; (uintptr_t)p & 7; p++) {
+        if (!*p) return (size_t)(p - text);
+    }
+    /* Выровненное слово не пересекает границу страницы. */
+    while (!HAS_ZERO(*(const word8 *)p)) p += 8;
+    while (*p) p++;
+    return (size_t)(p - text);
 }
 
 size_t strnlen(const char *text, size_t capacity) {
@@ -222,6 +342,7 @@ char *strerror(int code) {
         case EROFS: return "Read-only file system";
         case EPROTO: return "Protocol error";
         case EPIPE: return "Broken pipe";
+        case EMSGSIZE: return "Message too long";
         case EDOM: return "Math argument out of domain";
         case ERANGE: return "Math result not representable";
         case ENOSYS: return "Function not implemented";
@@ -251,3 +372,9 @@ int strncasecmp(const char *left, const char *right, size_t count) {
     }
     return 0;
 }
+
+int ffs(int value) { return value ? __builtin_ctz((unsigned)value) + 1 : 0; }
+
+int ffsl(long value) { return value ? __builtin_ctzl((unsigned long)value) + 1 : 0; }
+
+int ffsll(long long value) { return value ? __builtin_ctzll((unsigned long long)value) + 1 : 0; }

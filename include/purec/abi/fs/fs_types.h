@@ -1,3 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-only
+/*
+ * Copyright (C) 2026 pablaofficeal, PureC OS
+ *
+ * Ошибки ФС и записи каталогов.
+ */
 #pragma once
 
 #include <stdint.h>
@@ -16,6 +22,7 @@
 #define FS_ERROR_NOT_BLANK -12
 #define FS_ERROR_TOO_SMALL -13
 #define FS_ERROR_DENIED -14
+#define FS_ERROR_LOOP -15
 
 #define FS_DIRECTORY_NAME_CAPACITY 13
 #define FS_ATTRIBUTE_DIRECTORY 0x10

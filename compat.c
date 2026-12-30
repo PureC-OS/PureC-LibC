@@ -259,6 +259,16 @@ int chown(const char *path, uid_t owner, gid_t group)
     return 0;
 }
 
+int lchown(const char *path, uid_t owner, gid_t group)
+{
+    return chown(path, owner, group);
+}
+
+char *secure_getenv(const char *name)
+{
+    return getuid() == geteuid() && getgid() == getegid() ? getenv(name) : 0;
+}
+
 char *ttyname(int fd)
 {
     return isatty(fd) ? "/dev/tty" : 0;
@@ -359,6 +369,31 @@ static unsigned int random_next(void)
 
 void srandom(unsigned int seed) { random_state = seed ? seed : 1; }
 long random(void) { return (long)random_next(); }
+
+static char random_default[sizeof(random_state)];
+static char *random_buffer = random_default;
+
+char *setstate(char *state)
+{
+    char *previous = random_buffer;
+    if (!state)
+        return NULL;
+    memcpy(previous, &random_state, sizeof(random_state));
+    memcpy(&random_state, state, sizeof(random_state));
+    random_buffer = state;
+    return previous;
+}
+
+char *initstate(unsigned int seed, char *state, size_t size)
+{
+    char *previous = random_buffer;
+    if (!state || size < sizeof(random_state))
+        return NULL;
+    memcpy(previous, &random_state, sizeof(random_state));
+    random_buffer = state;
+    srandom(seed);
+    return previous;
+}
 void srand48(long seed) { srandom((unsigned int)seed); }
 long lrand48(void) { return (long)random_next(); }
 long mrand48(void) { return (long)(int)random_next(); }

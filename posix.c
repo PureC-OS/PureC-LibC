@@ -30,6 +30,8 @@ mode_t umask(mode_t mask)
     return previous;
 }
 
+mode_t __purec_umask_get(void) { return current_umask; }
+
 uid_t getuid(void) { return (uid_t)pc_getuid(); }
 uid_t geteuid(void) { return (uid_t)pc_syscall(SYS_GETEUID, 0, 0, 0); }
 gid_t getgid(void) { return (gid_t)pc_syscall(SYS_GETGID, 0, 0, 0); }
@@ -529,7 +531,7 @@ static bool passwd_fill(char *line, const char *want_name, long want_uid)
     if (newline)
         *newline = '\0';
     long uid = strtol(fields[2], 0, 10);
-    if (want_name ? strcmp(fields[0], want_name) != 0 : uid != want_uid)
+    if (want_name ? strcmp(fields[0], want_name) != 0 : want_uid >= 0 && uid != want_uid)
         return false;
     strncpy(passwd_name, fields[0], sizeof(passwd_name) - 1);
     strncpy(passwd_password, fields[1], sizeof(passwd_password) - 1);
@@ -574,6 +576,32 @@ struct passwd *getpwnam(const char *name)
 
 struct passwd *getpwuid(uid_t uid) { return passwd_lookup(0, (long)uid); }
 
+static FILE *passwd_stream;
+
+void endpwent(void)
+{
+    if (passwd_stream)
+        fclose(passwd_stream);
+    passwd_stream = 0;
+}
+
+void setpwent(void)
+{
+    endpwent();
+    passwd_stream = fopen("/etc/passwd", "r");
+}
+
+struct passwd *getpwent(void)
+{
+    char line[512];
+    if (!passwd_stream)
+        setpwent();
+    while (passwd_stream && fgets(line, sizeof(line), passwd_stream))
+        if (passwd_fill(line, 0, -1))
+            return &passwd_entry;
+    return 0;
+}
+
 static void template_fill(char *tail, size_t count)
 {
     static const char alphabet[] = "abcdefghijklmnopqrstuvwxyz0123456789";
@@ -592,7 +620,7 @@ static char *template_tail(char *path, size_t *count)
     return path + length - 6;
 }
 
-int mkstemp(char *path)
+int mkostemp(char *path, int flags)
 {
     size_t count;
     char *tail = path ? template_tail(path, &count) : 0;
@@ -604,7 +632,7 @@ int mkstemp(char *path)
     for (int attempt = 0; attempt < 100; attempt++)
     {
         template_fill(tail, count);
-        int fd = open(path, O_RDWR | O_CREAT | O_EXCL, 0600);
+        int fd = open(path, (flags & ~O_ACCMODE) | O_RDWR | O_CREAT | O_EXCL, 0600);
         if (fd >= 0)
             return fd;
         if (errno != EEXIST)
@@ -612,6 +640,11 @@ int mkstemp(char *path)
     }
     errno = EEXIST;
     return -1;
+}
+
+int mkstemp(char *path)
+{
+    return mkostemp(path, 0);
 }
 
 char *mktemp(char *path)

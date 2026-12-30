@@ -354,12 +354,11 @@ int pthread_barrier_wait(pthread_barrier_t *barrier)
 
 int flock(int fd, int operation)
 {
-    if (fcntl(fd, F_GETFD) < 0)
-        return -1;
-    int base = operation & ~LOCK_NB;
-    if (base != LOCK_SH && base != LOCK_EX && base != LOCK_UN)
+    int64_t result = pc_syscall(SYS_FLOCK, (uint64_t)(int64_t)fd,
+                                (uint64_t)(uint32_t)operation, 0);
+    if (result < 0)
     {
-        errno = EINVAL;
+        errno = (int)-result;
         return -1;
     }
     return 0;
@@ -428,6 +427,47 @@ int sched_setaffinity(int pid, unsigned long size, const cpu_set_t *set)
     (void)set;
     errno = ENOSYS;
     return -1;
+}
+
+int sched_get_priority_min(int policy)
+{
+    if (policy == SCHED_OTHER)
+        return 0;
+    if (policy == SCHED_FIFO || policy == SCHED_RR)
+        return 1;
+    errno = EINVAL;
+    return -1;
+}
+
+int sched_get_priority_max(int policy)
+{
+    if (policy == SCHED_OTHER)
+        return 0;
+    if (policy == SCHED_FIFO || policy == SCHED_RR)
+        return 99;
+    errno = EINVAL;
+    return -1;
+}
+
+int pthread_getschedparam(pthread_t thread, int *policy, struct sched_param *param)
+{
+    (void)thread;
+    if (!policy || !param)
+        return EINVAL;
+    *policy = SCHED_OTHER;
+    param->sched_priority = 0;
+    return 0;
+}
+
+int pthread_setschedparam(pthread_t thread, int policy, const struct sched_param *param)
+{
+    (void)thread;
+    if (!param)
+        return EINVAL;
+    int low = sched_get_priority_min(policy), high = sched_get_priority_max(policy);
+    if (low < 0 || param->sched_priority < low || param->sched_priority > high)
+        return EINVAL;
+    return policy == SCHED_OTHER ? 0 : EPERM;
 }
 
 int pthread_setaffinity_np(pthread_t thread, size_t size, const cpu_set_t *set)

@@ -101,6 +101,7 @@ long fpathconf(int fd, int name);
 #define _PC_PATH_MAX 4
 #define _PC_PIPE_BUF 5
 int chown(const char *path, uid_t owner, gid_t group);
+int lchown(const char *path, uid_t owner, gid_t group);
 int fchown(int fd, uid_t owner, gid_t group);
 char *ttyname(int fd);
 #define _SC_ARG_MAX 0
@@ -125,6 +126,7 @@ int dup2(int old_fd, int new_fd);
 int pipe(int fds[2]);
 int pipe2(int fds[2], int flags);
 int chdir(const char *path);
+int fchdir(int fd);
 int execve(const char *path, char *const *argv, char *const *envp);
 int execv(const char *path, char *const *argv);
 int execvp(const char *file, char *const *argv);

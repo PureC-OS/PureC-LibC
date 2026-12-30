@@ -1,7 +1,8 @@
 // PureC hosted libc: heap allocator.
 // Boundary-tag allocator over pc_heap_grow arenas: O(1) coalescing of
 // neighbours, segregated free lists (exact bins below 1 KiB, four bins per
-// power of two above) and a bitmap of non-empty bins. Arenas never shrink.
+// power of two above) and a bitmap of non-empty bins. Adjacent arenas merge
+// into one, the heap never shrinks.
 // Single-threaded processes only.
 
 #include "include/hosted/stdlib.h"
@@ -102,21 +103,59 @@ static struct chunk *bin_find(size_t need)
     return bins[word * 64 + (unsigned)__builtin_ctzl(mask)];
 }
 
+/* Конец кучи, сразу за последней заглушкой. */
+static uint8_t *heap_end;
+
+/* Новая память продолжает старую: заглушка на стыке становится началом
+ * свободного куска. Раньше стык оставался навсегда, соседние куски не
+ * склеивались, и окно, которое тянут мышкой, съедало память на каждом
+ * промежуточном размере: 600 МБ вместо десяти. */
+static void heap_continue(size_t size)
+{
+    struct chunk *c = (struct chunk *)(heap_end - HDR);
+    size_t prev_flag = c->size & F_PREV;
+    heap_end += size;
+    if (!prev_flag)
+    {
+        struct chunk *before = (struct chunk *)((uint8_t *)c - c->prev_size);
+        bin_remove(before);
+        size += chunk_size(before);
+        prev_flag = before->size & F_PREV;
+        c = before;
+    }
+    c->size = size | prev_flag;
+    struct chunk *sentinel = chunk_next(c);
+    sentinel->prev_size = size;
+    sentinel->size = F_INUSE;
+    bin_insert(c);
+}
+
 static int heap_extend(size_t need)
 {
     size_t request = need + HDR;
+    if (heap_end && (uint8_t *)pc_heap_grow(0) == heap_end)
+    {
+        /* Свободный хвост кучи уже есть, просим только недостающее. */
+        const struct chunk *last = (const struct chunk *)(heap_end - HDR);
+        if (!(last->size & F_PREV) && last->prev_size < need)
+            request = need - last->prev_size;
+    }
     if (request < ARENA_MIN)
         request = ARENA_MIN;
     request = (request + 15) & ~(size_t)15;
-    request += 16;
-    uint8_t *arena = (uint8_t *)pc_heap_grow(request);
+    uint8_t *arena = (uint8_t *)pc_heap_grow(request + 16);
     if (!arena)
     {
         errno = ENOMEM;
         return 0;
     }
+    if (arena == heap_end)
+    {
+        heap_continue(request + 16);
+        return 1;
+    }
     uint8_t *base = (uint8_t *)(((uintptr_t)arena + 15) & ~(uintptr_t)15);
-    size_t usable = (request - (size_t)(base - arena)) & ~(size_t)15;
+    size_t usable = (request + 16 - (size_t)(base - arena)) & ~(size_t)15;
     size_t span = usable - HDR;
     struct chunk *c = (struct chunk *)base;
     c->prev_size = 0;
@@ -124,6 +163,7 @@ static int heap_extend(size_t need)
     struct chunk *sentinel = (struct chunk *)(base + span);
     sentinel->prev_size = span;
     sentinel->size = F_INUSE;
+    heap_end = base + usable;
     bin_insert(c);
     return 1;
 }

@@ -1,4 +1,7 @@
 #pragma once
+#ifndef __STDC_ISO_10646__
+#define __STDC_ISO_10646__ 202012L
+#endif
 #include <stddef.h>
 #include <stdint.h>
 #include <stdarg.h>

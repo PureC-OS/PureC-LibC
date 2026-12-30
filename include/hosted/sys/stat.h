@@ -76,6 +76,8 @@ int chmod(const char *path, unsigned int mode);
 int fchmod(int fd, unsigned int mode);
 int fchmodat(int dirfd, const char *path, unsigned int mode, int flags);
 mode_t umask(mode_t mask);
+/* внутреннее: текущая umask без смены (для open/creat) */
+mode_t __purec_umask_get(void);
 #ifdef __cplusplus
 }
 #endif

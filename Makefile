@@ -16,7 +16,9 @@ endif
 
 CPPFLAGS :=
 DEPFLAGS := -MMD -MP
-ARCH_FLAGS := -m64 -mno-red-zone -mcmodel=small
+# fp-contract=off: компилятор не имеет права склеивать a*b+c в FMA,
+# иначе безошибочные трюки libm (Деккер, two_sum) ломаются.
+ARCH_FLAGS := -m64 -mno-red-zone -mcmodel=small -ffp-contract=off -fno-math-errno
 USER_CFLAGS := -g -O1 -ffreestanding -fno-stack-protector -fno-pic $(HOST_NOPIE) $(ARCH_FLAGS) $(HOST_FIX)
 USER_SO_CFLAGS := -g -O2 -ffreestanding -fno-stack-protector -fPIC -fno-plt $(ARCH_FLAGS) $(HOST_FIX)
 LD_STUB_CFLAGS := -g -O2 -ffreestanding -fno-builtin -fno-stack-protector -fPIE \
@@ -29,7 +31,7 @@ OBJ_DIR := $(BIN_DIR)/obj/libc
 LIB_DIR := $(BIN_DIR)/lib
 OBJECTS := $(addprefix $(OBJ_DIR)/,runtime.o stdlib.o string.o ctype.o stdio.o scanf.o unistd.o time.o \
 	setjmp.o dlfcn.o signal.o locale.o process.o posix.o tty.o socket.o syslog.o event.o posix_extra.o \
-	compat.o getopt.o fnmatch.o regex.o iconv.o malloc.o pthread.o wchar.o)
+	compat.o getopt.o fnmatch.o regex.o iconv.o malloc.o pthread.o wchar.o fpconv.o search.o)
 SO_OBJ_DIR := $(OBJ_DIR)/pic
 SO_OBJECTS := $(OBJECTS:$(OBJ_DIR)/%.o=$(SO_OBJ_DIR)/%.o)
 TARGET := $(LIB_DIR)/libpurec.a

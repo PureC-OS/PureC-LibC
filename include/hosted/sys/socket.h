@@ -22,6 +22,8 @@ typedef unsigned short sa_family_t;
 #define SOCK_STREAM 1
 #define SOCK_DGRAM 2
 #define SOCK_RAW 3
+#define SOCK_RDM 4
+#define SOCK_SEQPACKET 5
 #define SOCK_NONBLOCK 04000
 #define SOCK_CLOEXEC 02000000
 
@@ -52,6 +54,7 @@ typedef unsigned short sa_family_t;
 #define MSG_OOB 0x1
 #define MSG_PEEK 0x2
 #define MSG_DONTROUTE 0x4
+#define MSG_EOR 0x80
 #define MSG_WAITALL 0x100
 #define MSG_DONTWAIT 0x40
 #define MSG_NOSIGNAL 0x4000

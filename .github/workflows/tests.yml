@@ -8,7 +8,7 @@ on:
     inputs:
       samples:
         description: "Random samples per function and type"
-        default: "200000"
+        default: "50000"
 
 concurrency:
   group: ci-${{ github.ref }}

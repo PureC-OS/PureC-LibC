@@ -1,5 +1,5 @@
 #include "../include/purec/sysasm.h"
-#include "../include/purec/abi/syscall_nr.h"
+#include "../include/purec/abi/kernel/syscall_nr.h"
 #include <stddef.h>
 #include <stdint.h>
 #include "ld_tls.h"
