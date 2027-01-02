@@ -82,7 +82,9 @@ int ioctl(int fd, unsigned long request, ...)
         flags = *(const int *)argument ? (flags | O_NONBLOCK) : (flags & ~O_NONBLOCK);
         return fcntl(fd, F_SETFL, flags) < 0 ? -1 : 0;
     }
-    if (pc_syscall(SYS_FD_CTL, (uint64_t)fd, FD_CTL_KIND, 0) == FD_KIND_DEVICE)
+    int64_t kind = pc_syscall(SYS_FD_CTL, (uint64_t)fd, FD_CTL_KIND, 0);
+    if (kind == FD_KIND_DEVICE ||
+        (request == FIONREAD && kind >= 0 && kind != FD_KIND_CONSOLE && kind != FD_KIND_PTY))
         return syscall_result(pc_syscall(SYS_IOCTL, (uint64_t)fd, (uint64_t)request,
                                          (uint64_t)(uintptr_t)argument));
     if (require_console(fd) < 0)
